@@ -1,0 +1,284 @@
+{% extends "base.html" %}
+{% block title %}Drive · Home Server{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Drive</h1>
+  <p class="muted">Browse a drive, upload and download files, and delete files to free space.</p>
+</div>
+
+{% if err %}<div class="notice bad">{{ err }}</div>{% endif %}
+{% if msg %}<div class="notice good">{{ msg }}</div>{% endif %}
+
+{% if not drives %}
+<section class="card">
+  <p class="muted">There are no drives yet. Make one on the <a href="/create-drive">Create drive</a> page.</p>
+</section>
+{% else %}
+
+<div class="tabs">
+  {% for item in drives %}
+  <a href="/drive?id={{ item.id }}" class="tab {% if selected and item.id == selected.id %}active{% endif %}">{{ item.name }}</a>
+  {% endfor %}
+</div>
+
+{% if selected %}
+<section class="card">
+  <div class="card-head">
+    <h2>{{ selected.name }}</h2>
+    <span class="muted">{{ selected.usage_h }} used of {{ selected.quota_h }} &middot; {{ selected.free_h }} free</span>
+  </div>
+  <div class="usage">
+    <div class="bar"><span style="width: {{ selected.percent }}%"></span></div>
+  </div>
+
+  <p class="crumbs">
+    <a href="/drive?id={{ selected.id }}">{{ selected.name }}</a>
+    {% for crumb in crumbs %} / <a href="/drive?id={{ selected.id }}&amp;path={{ crumb.rel|urlencode }}">{{ crumb.name }}</a>{% endfor %}
+  </p>
+
+  <form method="post" action="/drive/mkdir" class="form mkdir">
+    <input type="hidden" name="drive_id" value="{{ selected.id }}">
+    <input type="hidden" name="path" value="{{ rel }}">
+    <input name="name" required maxlength="120" placeholder="New folder name" aria-label="New folder name" autocomplete="off">
+    <button type="submit">Make folder</button>
+  </form>
+  <p class="hint">The new folder opens. Then upload files or a whole folder into it.</p>
+
+  <table class="listing">
+    <thead>
+      <tr><th>Name</th><th>Size</th><th>Modified</th><th></th></tr>
+    </thead>
+    <tbody>
+      {% for entry in entries %}
+      <tr>
+        <td class="{{ 'dir' if entry.is_dir }}">
+          {% if entry.is_dir %}
+          <a href="/drive?id={{ selected.id }}&amp;path={{ entry.rel|urlencode }}">{{ entry.name }}/</a>
+          {% else %}
+          <a href="/drive/download?id={{ selected.id }}&amp;path={{ entry.rel|urlencode }}">{{ entry.name }}</a>
+          {% endif %}
+        </td>
+        <td>{{ entry.size_h or '&#8212;'|safe }}</td>
+        <td>{{ entry.modified or '&#8212;'|safe }}</td>
+        <td class="right">
+          <form method="post" action="/drive/delete" class="inline" onsubmit="return confirm('Delete this item? This cannot be undone.')">
+            <input type="hidden" name="drive_id" value="{{ selected.id }}">
+            <input type="hidden" name="path" value="{{ entry.rel }}">
+            <button type="submit" class="danger">Delete</button>
+          </form>
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="4" class="muted">This folder is empty.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section class="card">
+  <h2>Upload to this folder</h2>
+  <p class="hint">Free space on this drive: {{ selected.free_h }}.</p>
+
+  <div class="upload-grid">
+    <form method="post" action="/drive/upload" enctype="multipart/form-data" class="form upload">
+      <h3>Files</h3>
+      <input type="hidden" name="drive_id" value="{{ selected.id }}">
+      <input type="hidden" name="path" value="{{ rel }}">
+      <input type="file" name="files" multiple required>
+      <button type="submit">Upload files</button>
+    </form>
+
+    <form method="post" action="/drive/upload" enctype="multipart/form-data" class="form upload">
+      <h3>Folder</h3>
+      <input type="hidden" name="drive_id" value="{{ selected.id }}">
+      <input type="hidden" name="path" value="{{ rel }}">
+      <input type="file" name="files" webkitdirectory directory multiple required>
+      <button type="submit">Upload folder</button>
+    </form>
+  </div>
+
+  <p class="hint">One upload may carry at most {{ max_upload_h }}. A file that is already on the drive is not uploaded again: the page reads it first and makes a second name for it.</p>
+
+  <div id="upload-error" class="notice bad" hidden></div>
+  <div id="upload-status" hidden>
+    <p class="hint">Uploading…</p>
+    <div class="bar total"><span id="upload-total" style="width: 0%"></span></div>
+    <div id="upload-list"></div>
+  </div>
+</section>
+
+<script src="/static/sha256.js"></script>
+<script>
+(function () {
+  const freeBytes = {{ selected.free_bytes|int }};
+  const maxBytes = {{ max_upload_bytes|int }};
+  const errorBox = document.getElementById('upload-error');
+  const statusBox = document.getElementById('upload-status');
+  const totalBar = document.getElementById('upload-total');
+  const listBox = document.getElementById('upload-list');
+
+  function drawSize(bytes) {
+    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    let value = bytes;
+    let unit = 0;
+    while (value >= 1024 && unit < units.length - 1) { value = value / 1024; unit += 1; }
+    return (unit === 0 ? Math.round(value) : value.toFixed(1)) + ' ' + units[unit];
+  }
+
+  function showError(text) {
+    errorBox.textContent = text;
+    errorBox.hidden = false;
+  }
+
+  function postFields(url, fields) {
+    const data = new FormData();
+    Object.keys(fields).forEach(function (key) { data.append(key, fields[key]); });
+    return fetch(url, {
+      method: 'POST',
+      body: data,
+      headers: { 'X-Requested-With': 'XMLHttpRequest' }
+    }).then(function (reply) {
+      return reply.text().then(function (text) {
+        let answer = {};
+        try { answer = JSON.parse(text); } catch (error) { /* not JSON */ }
+        if (!reply.ok || answer.ok === false) {
+          throw new Error(answer.error || 'The request failed.');
+        }
+        return answer;
+      });
+    });
+  }
+
+  function sendOne(form, file, name, onProgress) {
+    return new Promise(function (resolve, reject) {
+      const data = new FormData();
+      data.append('drive_id', form.querySelector('[name=drive_id]').value);
+      data.append('path', form.querySelector('[name=path]').value);
+      data.append('files', file, name);
+
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', '/drive/upload');
+      xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
+      xhr.upload.onprogress = function (event) {
+        if (event.lengthComputable) { onProgress(event.loaded); }
+      };
+      xhr.onload = function () {
+        let answer = {};
+        try { answer = JSON.parse(xhr.responseText); } catch (error) { /* not JSON */ }
+        if (xhr.status >= 200 && xhr.status < 300 && answer.ok) { resolve(); }
+        else { reject(new Error(answer.error || 'The upload failed.')); }
+      };
+      xhr.onerror = function () { reject(new Error('The network stopped the upload.')); };
+      xhr.send(data);
+    });
+  }
+
+  async function send(form) {
+    errorBox.hidden = true;
+    const input = form.querySelector('input[type=file]');
+    const files = Array.from(input.files || []);
+    if (!files.length) { showError('Choose a file or a folder first.'); return; }
+
+    let total = 0;
+    files.forEach(function (file) { total += file.size; });
+    const tooBig = files.find(function (file) { return maxBytes > 0 && file.size > maxBytes; });
+    if (tooBig) {
+      showError('"' + (tooBig.webkitRelativePath || tooBig.name) + '" is bigger than ' +
+        drawSize(maxBytes) + ', the most one upload may carry.');
+      return;
+    }
+    if (freeBytes >= 0 && total > freeBytes) {
+      showError('The upload is ' + drawSize(total) + ', but only ' + drawSize(freeBytes) +
+        ' is free. Pick fewer files or a smaller folder.');
+      return;
+    }
+
+    statusBox.hidden = false;
+    listBox.textContent = '';
+    totalBar.style.width = '0%';
+    const rows = [];
+    const fills = files.map(function (file) {
+      const row = document.createElement('div');
+      row.className = 'upload-row';
+      const name = document.createElement('span');
+      name.className = 'upload-name';
+      name.textContent = file.webkitRelativePath || file.name;
+      const bar = document.createElement('div');
+      bar.className = 'bar';
+      const fill = document.createElement('span');
+      fill.style.width = '0%';
+      bar.appendChild(fill);
+      row.appendChild(name);
+      row.appendChild(bar);
+      listBox.appendChild(row);
+      rows.push(row);
+      return fill;
+    });
+
+    const driveId = form.querySelector('[name=drive_id]').value;
+    const folder = form.querySelector('[name=path]').value;
+    let doneBytes = 0;
+    let linkedFiles = 0;
+    let linkedBytes = 0;
+
+    for (let index = 0; index < files.length; index += 1) {
+      const file = files[index];
+      const name = file.webkitRelativePath || file.name;
+      try {
+        let digest = '';
+        if (file.size > 0) {
+          digest = await window.Sha256.hashFile(file, function (read) {
+            fills[index].style.width = Math.round(read / file.size * 100) + '%';
+            totalBar.style.width = Math.round((doneBytes + read) / total * 100) + '%';
+          });
+
+          const answer = await postFields('/drive/link', {
+            drive_id: driveId,
+            path: folder,
+            name: name,
+            size: file.size,
+            sha256: digest
+          });
+          if (answer.linked) {
+            rows[index].classList.add('linked');
+            fills[index].style.width = '100%';
+            doneBytes += file.size;
+            linkedFiles += 1;
+            linkedBytes += file.size;
+            totalBar.style.width = Math.round(doneBytes / total * 100) + '%';
+            continue;
+          }
+        }
+
+        await sendOne(form, file, name, function (loaded) {
+          fills[index].style.width = (file.size ? Math.round(loaded / file.size * 100) : 100) + '%';
+          totalBar.style.width = Math.round((doneBytes + loaded) / total * 100) + '%';
+        });
+        doneBytes += file.size;
+      } catch (error) {
+        showError(error.message);
+        return;
+      }
+    }
+
+    const url = new URL(window.location.href);
+    let message = 'Upload done.';
+    if (linkedFiles) {
+      message += ' ' + linkedFiles + (linkedFiles === 1 ? ' file was' : ' files were') +
+        ' already on the drive, so ' + drawSize(linkedBytes) + ' was not uploaded again.';
+    }
+    url.searchParams.set('msg', message);
+    window.location.replace(url.toString());
+  }
+
+  document.querySelectorAll('form.upload').forEach(function (form) {
+    form.addEventListener('submit', function (event) {
+      event.preventDefault();
+      send(form);
+    });
+  });
+}());
+</script>
+{% endif %}
+{% endif %}
+{% endblock %}

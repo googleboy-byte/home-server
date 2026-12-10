@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% from "_listing.html" import listing %}
+{% block title %}Storage · Home Server{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Storage</h1>
+  <p class="muted">Disks and folders on this server.</p>
+</div>
+
+<section class="card">
+  <div class="card-head">
+    <h2>{{ workspace.name }}</h2>
+    <span class="tag">workspace</span>
+  </div>
+  <p class="path">{{ workspace.host_path }}</p>
+
+  {% if workspace.usage %}
+  <div class="usage">
+    <div class="bar"><span style="width: {{ workspace.usage.percent }}%"></span></div>
+    <p class="muted">
+      {{ workspace.usage.used_h }} used of {{ workspace.usage.total_h }}
+      &middot; {{ workspace.usage.free_h }} free ({{ workspace.usage.percent }}%)
+    </p>
+  </div>
+  {% else %}
+  <p class="muted">Space information is not available.</p>
+  {% endif %}
+
+  {{ listing(workspace) }}
+</section>
+
+<h2 class="section-title">Mounted storage ({{ mounts|length }})</h2>
+
+{% for mount in mounts %}
+<details class="card mount" {% if loop.first %}open{% endif %}>
+  <summary>
+    <span class="mount-name">{{ mount.host_path }}</span>
+    <span class="tag">{{ mount.filesystem }}</span>
+    <span class="tag {{ 'bad' if not mount.writable }}">{{ 'read/write' if mount.writable else 'read-only' }}</span>
+    {% if mount.usage %}
+    <span class="muted">{{ mount.usage.used_h }} of {{ mount.usage.total_h }} &middot; {{ mount.usage.free_h }} free</span>
+    {% endif %}
+    {% if mount.error %}<span class="tag bad">{{ mount.error }}</span>{% endif %}
+  </summary>
+
+  {% if mount.usage %}
+  <div class="usage">
+    <div class="bar"><span style="width: {{ mount.usage.percent }}%"></span></div>
+    <p class="muted">{{ mount.usage.percent }}% used</p>
+  </div>
+  {% endif %}
+
+  {{ listing(mount) }}
+</details>
+{% else %}
+<p class="muted">No mounted storage was found.</p>
+{% endfor %}
+{% endblock %}

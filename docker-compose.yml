@@ -1,0 +1,38 @@
+services:
+  dashboard:
+    build: .
+    image: home-server-dashboard:latest
+    container_name: home-server-dashboard
+    # Run as the host user, so new files in the workspace keep the right owner.
+    user: "${UID:-1000}:${GID:-1000}"
+    # Ceiling, not a reservation: the app only uses what it needs and gives
+    # memory back. It needs about 36 MB when it runs.
+    mem_limit: 256m
+    memswap_limit: 256m
+    pids_limit: 128
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      HOST_ROOT: /host
+      WORKSPACE_DIR: /workspace
+      HOST_WORKSPACE: "${WORKSPACE}"
+      DRIVE_CONFIG: /srv/config.yaml
+      # Keep the memory pools of the C library small.
+      MALLOC_ARENA_MAX: "2"
+      # The most one upload request may carry. A big file goes to a temp
+      # file on disk while it is read, so memory does not grow with the size.
+      MAX_UPLOAD_MB: "4096"
+    volumes:
+      # The host file system, so the app can find every mount and write to the
+      # disks that the host user owns.
+      - "/:/host:rw,rslave"
+      # The workspace folder. The app may write here.
+      - "${WORKSPACE}:/workspace"
+      # Drive settings. Written by the app, so the page /create-drive works.
+      - "./config.yaml:/srv/config.yaml"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

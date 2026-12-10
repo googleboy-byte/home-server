@@ -1,0 +1,6 @@
+.git
+.freebuff
+.env
+*.pyc
+__pycache__
+.venv

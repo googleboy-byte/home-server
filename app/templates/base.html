@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Home Server{% endblock %}</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <span class="brand">Home Server</span>
+    <nav>
+      <a href="/" {% if page == "dashboard" %}class="active"{% endif %}>Dashboard</a>
+      <a href="/storage" {% if page == "storage" %}class="active"{% endif %}>Storage</a>
+      <a href="/drive" {% if page == "drive" %}class="active"{% endif %}>Drive</a>
+      <a href="/create-drive" {% if page == "create-drive" %}class="active"{% endif %}>Create drive</a>
+    </nav>
+  </header>
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

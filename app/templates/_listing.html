@@ -1,0 +1,26 @@
+{% macro listing(item) %}
+  {% if item.error %}
+    <p class="error">{{ item.error }}</p>
+  {% elif item.entries %}
+    <table class="listing">
+      <thead>
+        <tr><th>Name</th><th>Kind</th><th>Size</th><th>Modified</th></tr>
+      </thead>
+      <tbody>
+        {% for entry in item.entries %}
+        <tr>
+          <td class="{{ 'dir' if entry.is_dir }}">{{ entry.name }}{% if entry.is_link %} &#8599;{% endif %}</td>
+          <td>{{ 'link' if entry.is_link else ('folder' if entry.is_dir else 'file') }}</td>
+          <td>{{ entry.size_h or '&#8212;'|safe }}</td>
+          <td>{{ entry.modified or '&#8212;'|safe }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if item.truncated %}
+      <p class="muted">Showing the first {{ item.entries|length }} of {{ item.entry_count }} entries.</p>
+    {% endif %}
+  {% else %}
+    <p class="muted">This folder is empty.</p>
+  {% endif %}
+{% endmacro %}

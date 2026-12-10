@@ -1,0 +1,124 @@
+{% extends "base.html" %}
+{% block title %}Create drive · Home Server{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Create drive</h1>
+  <p class="muted">Make a shared folder on a disk, with a fixed storage limit.</p>
+</div>
+
+{% if created %}
+<div class="notice good">Drive <strong>{{ created }}</strong> is ready. <a href="/drive?id={{ created }}">Open it</a>.</div>
+{% endif %}
+{% if removed %}
+<div class="notice good">Drive <strong>{{ removed }}</strong> was deleted{% if freed_h %}, and {{ freed_h }} was freed on the disk{% endif %}.</div>
+{% endif %}
+{% if error %}
+<div class="notice bad">{{ error }}</div>
+{% endif %}
+
+<section class="card">
+  <h2>New drive</h2>
+
+  {% if not locations %}
+  <p class="muted">No other disk was found. A drive cannot live on the workspace or on the root disk.</p>
+  {% else %}
+  <form method="post" action="/create-drive" class="form">
+    <label>Drive name
+      <input name="name" value="{{ form.name|default('') }}" required maxlength="60" placeholder="Family photos">
+    </label>
+
+    <label>Disk
+      <select name="location" id="location">
+        {% for item in locations %}
+        <option value="{{ item.value }}" {% if form.location == item.value %}selected{% endif %}>{{ item.label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+
+    <label>Folder on the disk
+      <select name="folder" id="folder">
+        <option value="">Select a folder</option>
+        {% for name in folders %}
+        <option value="{{ name }}" {% if form.folder == name %}selected{% endif %}>{{ name }}</option>
+        {% endfor %}
+      </select>
+      <span class="hint">A drive uses a folder on a disk, not the whole disk.</span>
+    </label>
+
+    <label>Or make a new folder
+      <input name="new_folder" value="{{ form.new_folder|default('') }}" maxlength="200" placeholder="homedrive">
+      <span class="hint">If you type a name here, the app makes the folder and uses it.</span>
+    </label>
+
+    <label>Limit
+      <span class="row">
+        <input name="quota" value="{{ form.quota|default('10') }}" type="number" min="0.01" step="any" required>
+        <select name="unit">
+          {% for unit in units %}
+          <option value="{{ unit }}" {% if form.unit|default('GB') == unit %}selected{% endif %}>{{ unit }}</option>
+          {% endfor %}
+        </select>
+      </span>
+    </label>
+
+    <button type="submit">Create drive</button>
+  </form>
+  {% endif %}
+
+  <p class="hint">Settings are saved in <span class="path">{{ config_path }}</span>.</p>
+</section>
+
+<h2 class="section-title">Drives ({{ drives|length }})</h2>
+
+{% for drive in drives %}
+<section class="card">
+  <div class="card-head">
+    <h2>{{ drive.name }}</h2>
+    <span class="tag">{{ drive.id }}</span>
+    {% if not drive.exists %}<span class="tag bad">folder missing</span>{% endif %}
+    {% if drive.exists %}<a href="/drive?id={{ drive.id }}">Open</a>{% endif %}
+    <a class="link-danger" href="/create-drive/delete?id={{ drive.id }}">Delete</a>
+  </div>
+  <p class="path">{{ drive.path }}</p>
+  <div class="usage">
+    <div class="bar"><span style="width: {{ drive.percent }}%"></span></div>
+    <p class="muted">
+      {{ drive.usage_h }} used of {{ drive.quota_h }}
+      &middot; {{ drive.free_h }} free
+    </p>
+  </div>
+</section>
+{% else %}
+<p class="muted">No drives yet.</p>
+{% endfor %}
+
+<script>
+  const diskSelect = document.getElementById('location');
+  const folderSelect = document.getElementById('folder');
+  if (diskSelect && folderSelect) {
+    const loadFolders = async () => {
+      try {
+        const response = await fetch('/create-drive/folders?location=' + encodeURIComponent(diskSelect.value));
+        const data = await response.json();
+        const keep = folderSelect.value;
+        folderSelect.innerHTML = '';
+        const first = document.createElement('option');
+        first.value = '';
+        first.textContent = data.folders.length ? 'Select a folder' : 'No folders on this disk yet';
+        folderSelect.appendChild(first);
+        for (const name of data.folders) {
+          const option = document.createElement('option');
+          option.value = name;
+          option.textContent = name;
+          option.selected = name === keep;
+          folderSelect.appendChild(option);
+        }
+      } catch (error) {
+        /* The new folder field still works without this list. */
+      }
+    };
+    diskSelect.addEventListener('change', loadFolders);
+    loadFolders();
+  }
+</script>
+{% endblock %}

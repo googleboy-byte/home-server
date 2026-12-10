@@ -1,0 +1,456 @@
+"""Home server web app."""
+
+import hashlib
+import os
+import shutil
+import tempfile
+from pathlib import Path
+from urllib.parse import urlencode
+
+from fastapi import FastAPI, File, Form, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+
+from .drives import (
+    CONFIG_PATH,
+    UNITS,
+    DriveError,
+    browse,
+    clean_rel,
+    clean_stale,
+    create_drive,
+    dedupe,
+    delete_entry,
+    describe,
+    drive_path,
+    folder_usage,
+    get_drive,
+    list_folders,
+    load_drives,
+    locations,
+    make_folder,
+    note_file,
+    parse_quota,
+    remove_drive,
+    unique_path,
+)
+from .storage import format_bytes, get_mounts, get_workspace, host_to_container
+
+BASE_DIR = Path(__file__).resolve().parent
+
+app = FastAPI(title="Home Server")
+app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
+templates = Jinja2Templates(directory=BASE_DIR / "templates")
+
+# The most data one upload request may carry. A big file is written to a temp
+# file on disk while it is read, so this cap is about a sane limit, not memory.
+MAX_UPLOAD_BYTES = int(os.environ.get("MAX_UPLOAD_MB", "4096")) * 1024 * 1024
+
+
+@app.middleware("http")
+async def cap_upload_size(request: Request, call_next):
+    if request.method == "POST" and request.url.path in ("/drive/upload", "/drive/link"):
+        length = request.headers.get("content-length", "")
+        if length.isdigit() and int(length) > MAX_UPLOAD_BYTES:
+            return JSONResponse(
+                {
+                    "ok": False,
+                    "error": (
+                        "One upload may carry at most "
+                        f"{format_bytes(MAX_UPLOAD_BYTES)}. Pick fewer files."
+                    ),
+                },
+                status_code=413,
+            )
+    return await call_next(request)
+
+
+@app.get("/", response_class=HTMLResponse)
+def index(request: Request):
+    return templates.TemplateResponse(request, "index.html", {"page": "dashboard"})
+
+
+@app.get("/storage", response_class=HTMLResponse)
+def storage(request: Request):
+    workspace = get_workspace()
+    mounts = get_mounts()
+    return templates.TemplateResponse(
+        request,
+        "storage.html",
+        {"page": "storage", "workspace": workspace, "mounts": mounts},
+    )
+
+
+def _drive_list():
+    """Describe every drive, and keep a broken config from hiding the page."""
+    try:
+        return [describe(drive) for drive in load_drives()], ""
+    except DriveError as exc:
+        return [], str(exc)
+
+
+def _create_drive_page(
+    request, error="", form=None, created="", removed="", freed=0, status_code=200
+):
+    drives, config_error = _drive_list()
+    form = form or {}
+    places = locations()
+    chosen = form.get("location")
+    if chosen not in {item["value"] for item in places}:
+        chosen = places[0]["value"] if places else ""
+    try:
+        folders = list_folders(chosen) if chosen else []
+    except DriveError:
+        folders = []
+    return templates.TemplateResponse(
+        request,
+        "create_drive.html",
+        {
+            "page": "create-drive",
+            "locations": places,
+            "units": list(UNITS),
+            "folders": folders,
+            "drives": drives,
+            "config_path": str(CONFIG_PATH),
+            "error": error or config_error,
+            "created": created,
+            "removed": removed,
+            "freed_h": format_bytes(freed) if freed else "",
+            "form": form,
+        },
+        status_code=status_code,
+    )
+
+
+@app.get("/create-drive", response_class=HTMLResponse)
+def create_drive_page(
+    request: Request, created: str = "", removed: str = "", freed: int = 0
+):
+    return _create_drive_page(request, created=created, removed=removed, freed=freed)
+
+
+@app.get("/create-drive/delete", response_class=HTMLResponse)
+def delete_drive_page(request: Request, id: str = ""):
+    drives, _config_error = _drive_list()
+    drive = next((item for item in drives if item["id"] == id), None)
+    if drive is None:
+        return RedirectResponse("/create-drive", status_code=303)
+    return templates.TemplateResponse(
+        request, "delete_drive.html", {"page": "create-drive", "drive": drive, "error": ""}
+    )
+
+
+@app.post("/create-drive/delete")
+def delete_drive_action(
+    request: Request, drive_id: str = Form(""), confirm: str = Form("")
+):
+    drives, _config_error = _drive_list()
+    drive = next((item for item in drives if item["id"] == drive_id), None)
+    if drive is None:
+        return RedirectResponse("/create-drive", status_code=303)
+    if confirm.strip() != drive["name"]:
+        return templates.TemplateResponse(
+            request,
+            "delete_drive.html",
+            {
+                "page": "create-drive",
+                "drive": drive,
+                "error": "Type the drive name exactly to confirm.",
+            },
+            status_code=400,
+        )
+    try:
+        removed, freed = remove_drive(drive_id)
+    except DriveError as exc:
+        return templates.TemplateResponse(
+            request,
+            "delete_drive.html",
+            {"page": "create-drive", "drive": drive, "error": str(exc)},
+            status_code=400,
+        )
+    query = urlencode({"removed": removed.get("name") or drive_id, "freed": freed})
+    return RedirectResponse(f"/create-drive?{query}", status_code=303)
+
+
+@app.get("/create-drive/folders")
+def create_drive_folders(location: str = ""):
+    """The folder list for the picker on the create page."""
+    try:
+        return {"folders": list_folders(location)}
+    except DriveError as exc:
+        return JSONResponse({"folders": [], "error": str(exc)}, status_code=400)
+
+
+@app.post("/create-drive")
+def create_drive_action(
+    request: Request,
+    name: str = Form(""),
+    location: str = Form(""),
+    folder: str = Form(""),
+    new_folder: str = Form(""),
+    quota: str = Form("10"),
+    unit: str = Form("GB"),
+):
+    form = {
+        "name": name,
+        "location": location,
+        "folder": folder,
+        "new_folder": new_folder,
+        "quota": quota,
+        "unit": unit,
+    }
+    try:
+        quota_bytes = parse_quota(quota, unit)
+        folder = new_folder.strip() or folder
+        drive = create_drive(name, location, folder, quota_bytes)
+    except DriveError as exc:
+        return _create_drive_page(request, error=str(exc), form=form, status_code=400)
+    return RedirectResponse(f"/create-drive?created={drive['id']}", status_code=303)
+
+
+def _drive_url(drive_id, rel="", msg="", err=""):
+    query = {"id": drive_id}
+    if rel:
+        query["path"] = rel
+    if msg:
+        query["msg"] = msg
+    if err:
+        query["err"] = err
+    return "/drive?" + urlencode(query)
+
+
+def _drive_page(request, drive_id="", rel="", msg="", err="", status_code=200):
+    drives, config_error = _drive_list()
+    selected = None
+    entries = []
+    crumbs = []
+
+    if not config_error and drives:
+        wanted = drive_id or drives[0]["id"]
+        for item in drives:
+            if item["id"] == wanted:
+                selected = item
+                break
+        if selected is None:
+            err = "Drive not found."
+
+    if selected is not None and not err:
+        try:
+            rel, entries = browse({"id": selected["id"], "path": selected["path"]}, rel)
+            crumbs = [
+                {"name": part, "rel": "/".join(rel.split("/")[: index + 1])}
+                for index, part in enumerate(rel.split("/"))
+                if part
+            ]
+        except DriveError as exc:
+            err = str(exc)
+            rel = ""
+            crumbs = []
+
+    return templates.TemplateResponse(
+        request,
+        "drive.html",
+        {
+            "page": "drive",
+            "drives": drives,
+            "selected": selected,
+            "rel": rel,
+            "crumbs": crumbs,
+            "entries": entries,
+            "msg": msg,
+            "err": err or config_error,
+            "max_upload_bytes": MAX_UPLOAD_BYTES,
+            "max_upload_h": format_bytes(MAX_UPLOAD_BYTES),
+        },
+        status_code=status_code,
+    )
+
+
+@app.get("/drive", response_class=HTMLResponse)
+def drive_page(request: Request, id: str = "", path: str = "", msg: str = "", err: str = ""):
+    return _drive_page(request, drive_id=id, rel=path, msg=msg, err=err)
+
+
+@app.get("/drive/download")
+def drive_download(id: str = "", path: str = ""):
+    try:
+        drive = get_drive(id)
+        rel = path.strip().strip("/")
+        if not rel:
+            raise DriveError("Choose a file to download.")
+        target = drive_path(drive, rel)
+    except DriveError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=404)
+    if not target.is_file():
+        return JSONResponse({"error": "File not found."}, status_code=404)
+    return FileResponse(target, filename=target.name, media_type="application/octet-stream")
+
+
+def _upload_name(raw):
+    """Keep only safe path parts of a file name from the browser.
+
+    A folder upload sends names like "Photos/2024/a.jpg". Plain files send
+    only the base name. Empty parts, "." and ".." are dropped.
+    """
+    text = (raw or "").replace("\\", "/")
+    parts = [part for part in text.split("/") if part not in ("", ".", "..")]
+    return "/".join(parts)
+
+
+@app.post("/drive/upload")
+def drive_upload(
+    request: Request,
+    drive_id: str = Form(""),
+    path: str = Form(""),
+    files: list[UploadFile] = File(...),
+):
+    wants_json = request.headers.get("x-requested-with") == "XMLHttpRequest"
+
+    def fail(message):
+        if wants_json:
+            return JSONResponse({"ok": False, "error": message}, status_code=400)
+        return RedirectResponse(_drive_url(drive_id, path, err=message), status_code=303)
+
+    staging = None
+    saved = 0
+    try:
+        drive = get_drive(drive_id)
+        folder = drive_path(drive, path)
+        if not folder.is_dir():
+            raise DriveError("This folder does not exist.")
+        root = drive_path(drive, "")
+        quota = int(drive.get("quota_bytes") or 0)
+        free = None
+        if quota > 0:
+            free = max(quota - folder_usage(root), 0)
+
+        # Write the whole batch to a staging folder first. Nothing appears in
+        # the drive until the last byte fits, so a full drive leaves no files.
+        clean_stale(drive)
+        staging = tempfile.mkdtemp(prefix=".upload-", dir=str(root))
+        planned = []
+        for index, upload in enumerate(files):
+            name = _upload_name(upload.filename)
+            if not name:
+                continue
+            part = os.path.join(staging, str(index))
+            size = 0
+            part_hash = hashlib.sha256()
+            with open(part, "wb") as out:
+                while True:
+                    chunk = upload.file.read(256 * 1024)
+                    if not chunk:
+                        break
+                    size += len(chunk)
+                    if free is not None and saved + size > free:
+                        raise DriveError(
+                            f"The upload needs {format_bytes(saved + size)}, but only "
+                            f"{format_bytes(free)} is free. Remove some files first."
+                        )
+                    part_hash.update(chunk)
+                    out.write(chunk)
+            planned.append((index, name, size, part_hash.hexdigest()))
+            saved += size
+
+        if not planned:
+            raise DriveError("Choose a file or a folder first.")
+
+        for index, name, size, digest in planned:
+            rel_target = f"{path.strip().strip('/')}/{name}".lstrip("/")
+            target = drive_path(drive, rel_target)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target = unique_path(target.parent, target.name)
+            os.replace(os.path.join(staging, str(index)), target)
+            # Keep the hash, so the next upload of this file needs no data.
+            note_file(
+                drive,
+                target.relative_to(root).as_posix(),
+                size,
+                digest,
+                target.stat().st_mtime_ns,
+            )
+    except DriveError as exc:
+        return fail(str(exc))
+    except OSError as exc:
+        return fail(f"Cannot save the file: {exc}")
+    finally:
+        if staging:
+            shutil.rmtree(staging, ignore_errors=True)
+
+    message = f"Upload done: {format_bytes(saved)}."
+    if wants_json:
+        return JSONResponse({"ok": True, "msg": message, "saved": saved})
+    return RedirectResponse(_drive_url(drive_id, path, msg=message), status_code=303)
+
+
+@app.post("/drive/link")
+def drive_link(
+    drive_id: str = Form(""),
+    path: str = Form(""),
+    name: str = Form(""),
+    size: int = Form(0),
+    sha256: str = Form(""),
+):
+    """Copy a file that is already in the drive, instead of uploading it again."""
+    try:
+        drive = get_drive(drive_id)
+        folder = drive_path(drive, path)
+        if not folder.is_dir():
+            raise DriveError("This folder does not exist.")
+        name = _upload_name(name)
+        if not name:
+            raise DriveError("The file name is not valid.")
+        sha256 = sha256.strip().lower()
+        if size <= 0 or len(sha256) != 64 or any(c not in "0123456789abcdef" for c in sha256):
+            raise DriveError("The file details are not valid.")
+
+        root = drive_path(drive, "")
+        quota = int(drive.get("quota_bytes") or 0)
+        if quota > 0:
+            free = max(quota - folder_usage(root), 0)
+            if size > free:
+                raise DriveError(
+                    f"No room on the drive: {format_bytes(size)} needed, "
+                    f"{format_bytes(free)} free. Remove some files first."
+                )
+
+        made = dedupe(drive, f"{clean_rel(path)}/{name}".lstrip("/"), size, sha256)
+    except DriveError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    if not made:
+        return {"ok": True, "linked": False}
+    return {"ok": True, "linked": True, "name": made.rsplit("/", 1)[-1]}
+
+
+@app.post("/drive/mkdir")
+def drive_mkdir(drive_id: str = Form(""), path: str = Form(""), name: str = Form("")):
+    """Make a folder in the current folder of a drive, and open it."""
+    try:
+        drive = get_drive(drive_id)
+        rel = make_folder(drive, path, name)
+    except DriveError as exc:
+        return RedirectResponse(_drive_url(drive_id, path, err=str(exc)), status_code=303)
+    except OSError as exc:
+        return RedirectResponse(_drive_url(drive_id, path, err=str(exc)), status_code=303)
+    message = f"Folder '{name.strip()}' is ready."
+    return RedirectResponse(_drive_url(drive_id, rel, msg=message), status_code=303)
+
+
+@app.post("/drive/delete")
+def drive_delete(drive_id: str = Form(""), path: str = Form("")):
+    try:
+        drive = get_drive(drive_id)
+        delete_entry(drive, path)
+    except DriveError as exc:
+        return RedirectResponse(_drive_url(drive_id, path, err=str(exc)), status_code=303)
+    except OSError as exc:
+        return RedirectResponse(_drive_url(drive_id, path, err=str(exc)), status_code=303)
+
+    parent = path.strip().strip("/").rsplit("/", 1)[0] if "/" in path.strip().strip("/") else ""
+    return RedirectResponse(_drive_url(drive_id, parent, msg="Deleted."), status_code=303)
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}

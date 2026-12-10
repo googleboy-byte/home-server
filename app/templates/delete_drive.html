@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Delete drive · Home Server{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Delete drive</h1>
+  <p class="muted">This removes the drive folder and every file in it. It cannot be undone.</p>
+</div>
+
+{% if error %}<div class="notice bad">{{ error }}</div>{% endif %}
+
+<section class="card">
+  <h2>{{ drive.name }}</h2>
+  <p class="path">{{ drive.path }}</p>
+  <div class="usage">
+    <div class="bar"><span style="width: {{ drive.percent }}%"></span></div>
+    <p class="muted">{{ drive.usage_h }} used of {{ drive.quota_h }}. All of it goes back to the disk.</p>
+  </div>
+
+  {% if not drive.exists %}
+  <p class="hint">The folder is not there now. Only the drive entry is removed.</p>
+  {% endif %}
+
+  <form method="post" action="/create-drive/delete" class="form">
+    <input type="hidden" name="drive_id" value="{{ drive.id }}">
+    <label>
+      <span>Type <strong>{{ drive.name }}</strong> to confirm</span>
+      <input name="confirm" required autocomplete="off" placeholder="{{ drive.name }}">
+    </label>
+    <div class="row">
+      <button type="submit" class="danger">Delete drive and its files</button>
+      <a href="/create-drive">Cancel</a>
+    </div>
+  </form>
+</section>
+{% endblock %}
