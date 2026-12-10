@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Config · Home Server{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Config</h1>
+  <p class="muted">Drives, workspaces, ports and the login of this server. Settings live in <span class="path">{{ config_path }}</span>.</p>
+</div>
+
+{% if err %}<div class="notice bad">{{ err }}</div>{% endif %}
+{% if msg %}<div class="notice good">{{ msg }}</div>{% endif %}
+{% if docker_error %}<div class="notice bad">Docker: {{ docker_error }}</div>{% endif %}
+
+<nav class="tabs">
+  <a class="tab {% if tab == 'drives' %}active{% endif %}" href="/config?tab=drives">Drives</a>
+  <a class="tab {% if tab == 'workspace' %}active{% endif %}" href="/config?tab=workspace">Workspace</a>
+  <a class="tab {% if tab == 'networks' %}active{% endif %}" href="/config?tab=networks">Networks</a>
+  <a class="tab {% if tab == 'auth' %}active{% endif %}" href="/config?tab=auth">Auth</a>
+</nav>
+
+{% if tab == 'drives' %}
+{% include "_config_drives.html" %}
+{% elif tab == 'workspace' %}
+{% include "_config_workspace.html" %}
+{% elif tab == 'networks' %}
+{% include "_config_networks.html" %}
+{% else %}
+{% include "_config_auth.html" %}
+{% endif %}
+{% endblock %}

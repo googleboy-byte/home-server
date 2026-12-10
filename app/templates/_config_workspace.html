@@ -1,14 +1,3 @@
-{% extends "base.html" %}
-{% block title %}Workspace · Home Server{% endblock %}
-{% block content %}
-<div class="page-head">
-  <h1>Workspace</h1>
-  <p class="muted">Manage workspace folders, clone repositories, move projects between workspaces, or start Docker Compose stacks.</p>
-</div>
-
-{% if err %}<div class="notice bad">{{ err }}</div>{% endif %}
-{% if msg %}<div class="notice good">{{ msg }}</div>{% endif %}
-{% if docker_error %}<div class="notice bad">Docker: {{ docker_error }}</div>{% endif %}
 {% if workspace_issues %}
 <div class="notice bad">
   Some entries in <span class="path">{{ config_path }}</span> failed workspace verification and are hidden:
@@ -323,4 +312,3 @@
     loadWorkspaceFolders();
   }
 </script>
-{% endblock %}

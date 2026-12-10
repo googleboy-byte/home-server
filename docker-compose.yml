@@ -14,7 +14,9 @@ services:
     memswap_limit: 256m
     pids_limit: 128
     ports:
-      - "0.0.0.0:8000:8000"
+      # Port 80 on the host, so a name such as http://home-server.local works
+      # without a port at the end.
+      - "0.0.0.0:80:8000"
     environment:
       HOST_ROOT: /host
       WORKSPACE_DIR: /workspace
@@ -32,6 +34,9 @@ services:
       GITLAB_TOKEN: ${GITLAB_TOKEN:-}
       # The ssh keys of the server user, for ssh links.
       SSH_DIR: ${SSH_DIR:-/tmp/ssh-keys}
+      # The image of this app. The networks page starts it again in a helper
+      # container to read the ports of the host.
+      APP_IMAGE: ${APP_IMAGE:-home-server-dashboard:latest}
     volumes:
       # The host file system, so the app can find every mount and write to the
       # disks that the host user owns.

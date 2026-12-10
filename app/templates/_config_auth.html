@@ -1,0 +1,25 @@
+<section class="card">
+  <div class="card-head">
+    <h2>Change the password</h2>
+    {% if username %}<span class="tag">{{ username }}</span>{% endif %}
+  </div>
+  {% if auth_problem %}
+  <div class="notice bad">{{ auth_problem }}</div>
+  {% else %}
+  <p class="muted">Type the old password first. The new password is saved in <span class="path">{{ config_path }}</span>. Every open session ends after the change, so you must log in again.</p>
+
+  <form class="form" method="post" action="/config/password">
+    <label>Old password
+      <input name="current" type="password" autocomplete="current-password" required>
+    </label>
+    <label>New password
+      <input name="password" type="password" autocomplete="new-password" required>
+    </label>
+    <label>New password again
+      <input name="confirm" type="password" autocomplete="new-password" required>
+    </label>
+    <button type="submit">Change password</button>
+  </form>
+  {% endif %}
+  <p class="hint">The username is <span class="path">{{ username or 'not set' }}</span>. To change it, edit the <span class="path">auth</span> section in <span class="path">{{ config_path }}</span>.</p>
+</section>

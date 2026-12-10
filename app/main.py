@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from .drives import (
+    CONFIG_LOCK,
     CONFIG_PATH,
     UNITS,
     DriveError,
@@ -29,12 +30,14 @@ from .drives import (
     folder_usage,
     get_drive,
     list_folders,
+    load_config,
     load_drives,
     locations,
     make_folder,
     note_file,
     parse_quota,
     remove_drive,
+    save_config,
     unique_path,
 )
 from .docker_tools import (
@@ -54,6 +57,17 @@ from .storage import (
     host_to_container,
 )
 from .chat import clear_messages, list_messages, post_message
+from .auth import (
+    COOKIE,
+    SESSION_SECONDS,
+    check_login,
+    credentials,
+    is_open,
+    make_token,
+    read_token,
+    safe_next,
+)
+from .networks import PortError, free_port, scan as scan_ports
 from .workspace import (
     WorkspaceError,
     add_workspace,
@@ -130,6 +144,21 @@ MAX_UPLOAD_BYTES = int(os.environ.get("MAX_UPLOAD_MB", "4096")) * 1024 * 1024
 
 
 @app.middleware("http")
+async def require_login(request: Request, call_next):
+    """Every page except the dashboard, the drive and the login needs a session."""
+    path = request.url.path
+    user, password, problem = credentials()
+    authed = bool(user and password and read_token(request.cookies.get(COOKIE), user, password))
+    request.state.authed = authed
+    request.state.auth_problem = problem
+    if authed or is_open(path):
+        return await call_next(request)
+    return RedirectResponse(
+        "/login?" + urlencode({"next": path}), status_code=303
+    )
+
+
+@app.middleware("http")
 async def cap_upload_size(request: Request, call_next):
     if request.method == "POST" and request.url.path in ("/drive/upload", "/drive/link"):
         length = request.headers.get("content-length", "")
@@ -186,8 +215,8 @@ def index(request: Request):
     )
 
 
-@app.get("/workspace", response_class=HTMLResponse)
-def workspace_page(request: Request, msg: str = "", err: str = ""):
+def _workspace_tab(request, err=""):
+    """The data of the workspace tab of the Config page."""
     try:
         containers = list_containers()
         docker_error = ""
@@ -218,25 +247,127 @@ def workspace_page(request: Request, msg: str = "", err: str = ""):
     recent_moves = sorted(
         move_jobs().values(), key=lambda job: job.get("started_at") or 0, reverse=True
     )
-    return templates.TemplateResponse(
-        request,
-        "workspace.html",
-        {
-            "page": "workspace",
-            "repos": repos,
-            "move_jobs": recent_moves,
-            "workspaces": workspaces,
-            "workspace_issues": workspace_issues,
-            "workspace": str(HOST_WORKSPACE),
-            "locations": places,
-            "folders": folders,
-            "config_path": str(CONFIG_PATH),
-            "docker_error": docker_error,
-            "msg": msg,
-            "err": err,
-            "git_version": git_version(),
-            "account": own_repos(),
-        },
+    return {
+        "repos": repos,
+        "move_jobs": recent_moves,
+        "workspaces": workspaces,
+        "workspace_issues": workspace_issues,
+        "workspace": str(HOST_WORKSPACE),
+        "locations": places,
+        "folders": folders,
+        "docker_error": docker_error,
+        "git_version": git_version(),
+        "account": own_repos(),
+        "err": err,
+    }
+
+
+CONFIG_TABS = ("drives", "workspace", "networks", "auth")
+
+
+def _drives_tab(created="", removed="", freed=0, error=""):
+    """The data of the drives tab of the Config page."""
+    drives, config_error = _drive_list()
+    places = locations()
+    chosen = places[0]["value"] if places else ""
+    try:
+        folders = list_folders(chosen) if chosen else []
+    except DriveError:
+        folders = []
+    return {
+        "locations": places,
+        "units": list(UNITS),
+        "folders": folders,
+        "drives": drives,
+        "error": error or config_error,
+        "created": created,
+        "removed": removed,
+        "freed_h": format_bytes(freed) if freed else "",
+        "form": {},
+    }
+
+
+@app.get("/config", response_class=HTMLResponse)
+def config_page(
+    request: Request,
+    tab: str = "drives",
+    msg: str = "",
+    err: str = "",
+    created: str = "",
+    removed: str = "",
+    freed: int = 0,
+):
+    """Drives, workspace, networks and login in one page with tabs."""
+    if tab not in CONFIG_TABS:
+        tab = "drives"
+    data = {
+        "page": "config",
+        "tab": tab,
+        "msg": msg,
+        "err": err,
+        "config_path": str(CONFIG_PATH),
+        "docker_error": "",
+    }
+    if tab == "drives":
+        data.update(_drives_tab(created=created, removed=removed, freed=freed, error=err))
+        data["err"] = err
+    elif tab == "workspace":
+        data.update(_workspace_tab(request, err=err))
+    elif tab == "networks":
+        data["groups"], data["docker_error"] = scan_ports()
+    else:
+        user, _secret, problem = credentials()
+        data["username"] = user
+        data["auth_problem"] = problem
+    return templates.TemplateResponse(request, "config.html", data)
+
+
+@app.post("/config/password")
+def config_password(
+    current: str = Form(""), password: str = Form(""), confirm: str = Form("")
+):
+    """Change the login password. The old password must be given."""
+    user, secret, problem = credentials()
+
+    def back(message):
+        return RedirectResponse(
+            "/config?tab=auth&" + urlencode({"err": message[:600]}), status_code=303
+        )
+
+    if problem:
+        return back(problem)
+    if not check_login(user, secret, user, current):
+        return back("The old password is not correct.")
+    if not password:
+        return back("The new password is empty.")
+    if password != confirm:
+        return back("The two new passwords are different.")
+    try:
+        with CONFIG_LOCK:
+            data = load_config()
+            section = data.get("auth")
+            if not isinstance(section, dict):
+                section = {}
+            section["username"] = user
+            section["password"] = password
+            data["auth"] = section
+            save_config(data)
+    except (DriveError, OSError) as exc:
+        return back(f"The password was not saved: {exc}")
+    response = RedirectResponse(
+        "/login?" + urlencode({"msg": "Password changed. Log in with the new password."}),
+        status_code=303,
+    )
+    response.delete_cookie(COOKIE, path="/")
+    return response
+
+
+@app.get("/workspace")
+def workspace_page(request: Request):
+    """The workspace settings now live in the Config page."""
+    query = request.url.query
+    return RedirectResponse(
+        "/config?tab=workspace" + (f"&{query}" if query else ""), status_code=303
     )
 
 
@@ -475,9 +606,10 @@ def _create_drive_page(
         folders = []
     return templates.TemplateResponse(
         request,
-        "create_drive.html",
+        "config.html",
         {
-            "page": "create-drive",
+            "page": "config",
+            "tab": "drives",
             "locations": places,
             "units": list(UNITS),
             "folders": folders,
@@ -493,11 +625,13 @@ def _create_drive_page(
     )
 
 
-@app.get("/create-drive", response_class=HTMLResponse)
-def create_drive_page(
-    request: Request, created: str = "", removed: str = "", freed: int = 0
-):
-    return _create_drive_page(request, created=created, removed=removed, freed=freed)
+@app.get("/create-drive")
+def create_drive_page(request: Request):
+    """The drive settings now live in the Config page."""
+    query = request.url.query
+    return RedirectResponse(
+        "/config?tab=drives" + (f"&{query}" if query else ""), status_code=303
+    )
 
 
 @app.get("/create-drive/delete", response_class=HTMLResponse)
@@ -882,6 +1016,84 @@ def chat_clear(request: Request):
         )
     clear_messages()
     return RedirectResponse("/chat?" + urlencode({"msg": "Chat cleared."}), status_code=303)
+
+
+@app.get("/login", response_class=HTMLResponse)
+def login_page(request: Request, next: str = "", err: str = "", msg: str = ""):
+    if getattr(request.state, "authed", False):
+        return RedirectResponse("/", status_code=303)
+    _user, _password, problem = credentials()
+    return templates.TemplateResponse(
+        request,
+        "login.html",
+        {
+            "page": "login",
+            "next": safe_next(next),
+            "err": err,
+            "msg": msg,
+            "problem": problem,
+        },
+    )
+
+
+@app.post("/login")
+def login_submit(
+    username: str = Form(""), password: str = Form(""), next: str = Form("")
+):
+    user, secret, problem = credentials()
+    if problem:
+        return RedirectResponse(
+            "/login?" + urlencode({"err": problem[:400]}), status_code=303
+        )
+    if not check_login(user, secret, username, password):
+        return RedirectResponse(
+            "/login?" + urlencode({"err": "Wrong username or password.", "next": next}),
+            status_code=303,
+        )
+    response = RedirectResponse(safe_next(next), status_code=303)
+    response.set_cookie(
+        COOKIE,
+        make_token(user, secret),
+        max_age=SESSION_SECONDS,
+        httponly=True,
+        samesite="lax",
+        path="/",
+    )
+    return response
+
+
+@app.get("/logout")
+def logout():
+    response = RedirectResponse("/", status_code=303)
+    response.delete_cookie(COOKIE, path="/")
+    return response
+
+
+@app.get("/networks")
+def networks_page(request: Request):
+    """The port list now lives in the Config page."""
+    query = request.url.query
+    return RedirectResponse(
+        "/config?tab=networks" + (f"&{query}" if query else ""), status_code=303
+    )
+
+
+@app.post("/networks/free")
+def networks_free(
+    port: str = Form("0"),
+    proto: str = Form("tcp"),
+    pid: int = Form(0),
+    container: str = Form(""),
+):
+    try:
+        message = free_port(port, proto=proto, pid=pid, container=container)
+    except PortError as exc:
+        return RedirectResponse(
+            "/networks?" + urlencode({"err": str(exc)[:600]}), status_code=303
+        )
+    return RedirectResponse(
+        "/networks?" + urlencode({"msg": message[:600]}), status_code=303
+    )
 
 
 @app.get("/health")

@@ -1,0 +1,58 @@
+
+<p class="muted">{{ groups|length }} listening port{{ '' if groups|length == 1 else 's' }}. Only ports that a program or a container holds appear here; a port that nothing uses is not in the list.</p>
+
+{% if not groups %}
+<section class="card"><p class="muted">No listening ports were found.</p></section>
+{% else %}
+<section class="card">
+  <div class="table-wrap">
+    <table class="listing wide">
+      <thead>
+        <tr><th>Port</th><th>Protocol</th><th>Address</th><th>Program</th><th>Container</th><th></th></tr>
+      </thead>
+      <tbody>
+        {% for item in groups %}
+        <tr>
+          <td><strong>{{ item.port }}</strong></td>
+          <td>{{ item.proto }}</td>
+          <td class="ports">{{ item.ips|join(', ') }}</td>
+          <td>
+            {% if item.name %}<span title="{{ item.cmdline }}">{{ item.name }}</span>{% else %}<span class="muted">unknown</span>{% endif %}
+            {% if item.pid %}<div class="hint">pid {{ item.pid }}</div>{% endif %}
+          </td>
+          <td>
+            {% if item.container %}
+              <a href="/containers/logs?id={{ item.container_id }}">{{ item.container }}</a>
+              {% if item.self %}<span class="tag">this app</span>{% endif %}
+            {% else %}
+              <span class="muted">—</span>
+            {% endif %}
+          </td>
+          <td class="right">
+            {% if item.protected %}
+              <span class="tag">{{ item.protected }}</span>
+              <div class="hint">no free</div>
+            {% else %}
+            <form method="post" action="/networks/free" class="inline"
+                  onsubmit="return confirm('Stop {{ item.container or item.name or 'this program' }} and free port {{ item.port }}?')">
+              <input type="hidden" name="port" value="{{ item.port }}">
+              <input type="hidden" name="proto" value="{{ item.proto }}">
+              <input type="hidden" name="pid" value="{{ item.pid }}">
+              <input type="hidden" name="container" value="{{ item.container }}">
+              <button class="danger" type="submit">Free</button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+
+<p class="hint">
+  A port held by a container is freed with <span class="path">docker stop</span>, so you can start that container again later.
+  Any other port is freed by ending the program (SIGTERM, then SIGKILL after 5 seconds).
+  SSH, the DNS lookup service, Docker and the dashboard itself are protected and show why.
+</p>

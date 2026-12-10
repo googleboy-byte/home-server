@@ -26,7 +26,7 @@ up: prepare
 	fi
 	$(COMPOSE) up -d --build --remove-orphans
 	@echo
-	@echo "Web app: http://127.0.0.1:8000"
+	@echo "Web app: http://127.0.0.1"
 
 build: prepare
 	$(COMPOSE) build

@@ -11,12 +11,11 @@ Docker. `./run-server` installs what is missing and starts it with `make`.
 
 Then open:
 
-- http://127.0.0.1:8000 — empty dashboard
-- http://127.0.0.1:8000/storage — workspace and mounted disks
-- http://127.0.0.1:8000/create-drive — make a shared drive folder
-- http://127.0.0.1:8000/drive — browse a drive, upload, download and delete
-- http://127.0.0.1:8000/workspace — git projects, pull and start them
-- http://127.0.0.1:8000/containers — containers, logs, CPU and memory
+- http://127.0.0.1 — empty dashboard
+- http://127.0.0.1/storage — workspace and mounted disks
+- http://127.0.0.1/drive — browse a drive, upload, download and delete
+- http://127.0.0.1/config — drives, workspaces, ports and the login, in tabs
+- http://127.0.0.1/containers — containers, logs, CPU and memory
 
 The script installs `make`, `git`, Docker, the Docker Compose plugin and `curl`
 when they are absent. It uses apt-get, dnf, yum, zypper, pacman or apk, and falls
@@ -58,9 +57,9 @@ Inside a container, `/proc/mounts` lists the mounts of the container, not the
 host. The app reads `/host/proc/1/mountinfo` instead, which is the mount table
 of the host service manager.
 
-## Create drive page
+## Config page: drives tab
 
-`/create-drive` makes a shared folder on a mounted disk. It shows the folders
+`/config?tab=drives` makes a shared folder on a mounted disk. It shows the folders
 that are already on the disk, and you can also type a new folder name. The
 workspace and the root disk `/` are not offered and are refused, so a drive
 always sits on another disk. It records the drive in `config.yaml`:
@@ -90,9 +89,9 @@ the root disk. The files are gone after this; there is no undo.
 `./run-server`), because `make prepare` makes the file before Docker starts.
 Docker makes a folder instead if the file is absent.
 
-## Workspace page
+## Config page: workspace tab
 
-`/workspace` looks for git repositories in the workspace, up to four folders
+`/config?tab=workspace` looks for git repositories in the workspace, up to four folders
 deep. Hidden folders, `node_modules`, virtual environments and build folders
 are skipped. It does not look inside a repository. Each project shows its
 branch, its last commit, its remote, and whether it has local changes.
@@ -207,8 +206,8 @@ Two notes about hard links:
 - The quota counts every name with its full size, so a linked copy uses quota
   space even when the disk holds the data one time.
 
-The app has no login. Any user who can reach the page can read, upload and
-delete files on a drive.
+The drive page is open, so any user who can reach it can read, upload and
+delete files on a drive. Every other page needs the login.
 
 ## Resource use
 
@@ -232,9 +231,41 @@ make restart   # restart the container
 make down      # stop and remove the container
 ```
 
+## Login
+
+Every page except the dashboard and the drive needs a login. Put the
+credentials in `config.yaml`:
+
+```yaml
+auth:
+  username: admin
+  password: your-password
+```
+
+The file is read on every request, so a change applies at once without a
+restart. The Auth tab of the Config page changes the password in the same file:
+type the old password, then the new one twice. Every session ends after the
+change. A session lasts 7 days in one browser; the top bar has a log out link.
+The password is stored in plain text in `config.yaml`, so keep that file out of
+git and readable by your user only. If the `auth` section is missing or
+incomplete, the other pages stay closed and the login page says what to add.
+
+## Config page: networks tab
+
+The networks tab lists every listening port of the host, with its program and
+its Docker container. The app cannot see the host sockets from its own
+container, so a scan starts a short lived helper container with the host network
+and pid namespaces, from the image named in `APP_IMAGE`.
+
+A port held by a container is freed with `docker stop`, so the container can be
+started again. Any other port is freed by stopping its program (SIGTERM, then
+SIGKILL after 5 seconds). SSH, Docker, the DNS service, pid 1 and the dashboard
+itself are protected and cannot be freed from the page.
+
 ## Reach it from other machines
 
-The port is published on `0.0.0.0` by default, so other machines on your
-network can reach it at `http://<server-ip>:8000`. To limit it to this
-machine only, change the port line in `docker-compose.yml` to
-`"127.0.0.1:8000:8000"` and run `make up`.
+The port is published on `0.0.0.0` on port 80 by default, so other machines on
+your network can reach it at `http://<server-ip>`. With avahi installed, the
+name `http://<hostname>.local` also works, for example `http://home-server.local`.
+To limit it to this machine only, change the port line in `docker-compose.yml`
+to `"127.0.0.1:80:8000"` and run `make up`.

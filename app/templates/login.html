@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Log in · Home Server{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Log in</h1>
+  <p class="muted">The dashboard and the drive are open. Every other page needs the login from <span class="path">config.yaml</span>.</p>
+</div>
+
+{% if msg %}<div class="notice good">{{ msg }}</div>{% endif %}
+{% if err %}<div class="notice bad">{{ err }}</div>{% endif %}
+{% if problem %}
+<div class="notice bad">
+  {{ problem }}
+  <br><span class="hint">Edit the file on the server, then reload this page.</span>
+</div>
+{% endif %}
+
+<section class="card">
+  <form class="form" method="post" action="/login">
+    <input type="hidden" name="next" value="{{ next }}">
+    <label>username
+      <input type="text" name="username" autocomplete="username" autofocus required>
+    </label>
+    <label>password
+      <input type="password" name="password" autocomplete="current-password" required>
+    </label>
+    <button type="submit">Log in</button>
+  </form>
+</section>
+<p class="hint">The login lasts 7 days in this browser. Log out from the top of any page.</p>
+{% endblock %}

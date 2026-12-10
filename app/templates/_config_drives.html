@@ -1,11 +1,3 @@
-{% extends "base.html" %}
-{% block title %}Create drive · Home Server{% endblock %}
-{% block content %}
-<div class="page-head">
-  <h1>Create drive</h1>
-  <p class="muted">Make a shared folder on a disk, with a fixed storage limit.</p>
-</div>
-
 {% if created %}
 <div class="notice good">Drive <strong>{{ created }}</strong> is ready. <a href="/drive?id={{ created }}">Open it</a>.</div>
 {% endif %}
@@ -121,4 +113,3 @@
     loadFolders();
   }
 </script>
-{% endblock %}

@@ -157,5 +157,5 @@ log "Starting the web app with make..."
 
 make up DOCKER="$DOCKER" WORKSPACE="$WORKSPACE"
 
-log "Web app is running: http://127.0.0.1:8000"
-log "Storage page:      http://127.0.0.1:8000/storage"
+log "Web app is running: http://127.0.0.1"
+log "Storage page:      http://127.0.0.1/storage"
