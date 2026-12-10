@@ -14,7 +14,9 @@ Then open:
 - http://127.0.0.1 — empty dashboard
 - http://127.0.0.1/storage — workspace and mounted disks
 - http://127.0.0.1/drive — browse a drive, upload, download and delete
+- http://127.0.0.1/status — live resource use and health checks, no login
 - http://127.0.0.1/config — drives, workspaces, ports and the login, in tabs
+- http://127.0.0.1/chat — a message board, no login
 - http://127.0.0.1/containers — containers, logs, CPU and memory
 
 The script installs `make`, `git`, Docker, the Docker Compose plugin and `curl`
@@ -31,7 +33,8 @@ Docker without sudo.
 | `Makefile` | `make up`, `build`, `down`, `restart`, `logs`, `ps`, `shell`. Writes `.env`. |
 | `docker-compose.yml` | Container, ports, host mounts. |
 | `Dockerfile` | Python image with FastAPI and Uvicorn. |
-| `app/main.py` | Routes: `/`, `/storage`, `/create-drive`, `/drive`, `/health`. |
+| `app/main.py` | Routes: `/`, `/status`, `/config`, `/drive`, `/containers`, `/chat`, `/health`. |
+| `app/status.py` | Host CPU, memory, disks and the health checks. |
 | `app/storage.py` | Reads the host mount table and lists storage. |
 | `app/drives.py` | Drive settings, `config.yaml`, folder usage and quota checks. |
 | `app/workspace.py` | Finds git projects, clones, fetches, pulls and runs `docker compose up`. |
@@ -154,6 +157,25 @@ stops answering while it restarts. Use `make restart` for that.
 Docker access is wide: anything that reaches these pages can stop any
 container. Use the app only on a network that you trust.
 
+## Status page
+
+`/status` shows the live state of the server and needs no login. It reads the
+host numbers from `/host/proc`, so it sees the machine, not the container:
+
+- CPU use, measured over a short sample, with the load average and the core
+  count.
+- Memory use of the host, and memory use of the app itself against its 256 MB
+  cap.
+- Host uptime and how many containers run.
+- Every real disk with its free space.
+- Health checks: CPU load against the core count, memory, free space on each
+disk, Docker reach, and the login in `config.yaml`. A check is `ok`, `warn` or
+  `fail`.
+
+The page asks `/status/data` for the numbers every 3 seconds and updates
+itself, and stops asking while the browser tab is hidden. Without JavaScript
+the first numbers are still shown, but they do not change.
+
 ## Dashboard
 
 `/` shows three summary cards: the drives with their use, the git projects
@@ -207,7 +229,8 @@ Two notes about hard links:
   space even when the disk holds the data one time.
 
 The drive page is open, so any user who can reach it can read, upload and
-delete files on a drive. Every other page needs the login.
+delete files on a drive. The chat and the status page are open too. The config,
+containers and other pages need the login.
 
 ## Resource use
 
@@ -233,8 +256,8 @@ make down      # stop and remove the container
 
 ## Login
 
-Every page except the dashboard and the drive needs a login. Put the
-credentials in `config.yaml`:
+Every page except the dashboard, the drive, the chat and the status page needs
+a login. Put the credentials in `config.yaml`:
 
 ```yaml
 auth:

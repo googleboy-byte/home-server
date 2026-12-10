@@ -73,7 +73,7 @@
   </div>
   <p class="path">{{ drive.path }}</p>
   <div class="usage">
-    <div class="bar"><span style="width: {{ drive.percent }}%"></span></div>
+    <div class="bar"><span class="{{ bar_level(drive.percent) }}" style="width: {{ drive.percent }}%"></span></div>
     <p class="muted">
       {{ drive.usage_h }} used of {{ drive.quota_h }}
       &middot; {{ drive.free_h }} free

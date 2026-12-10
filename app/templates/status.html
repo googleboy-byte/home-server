@@ -1,0 +1,231 @@
+{% extends "base.html" %}
+{% block title %}Status · Home Server{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Status</h1>
+  <p class="muted">Resource use and health checks of this server. This page needs no login and updates every few seconds.</p>
+</div>
+
+<div class="status-bar">
+  <span class="hint">last update <span id="status-time">{{ data.time }}</span></span>
+  <span id="status-error" class="notice bad" hidden></span>
+</div>
+
+<div class="stats">
+  <section class="card">
+    <div class="card-head"><h2>CPU</h2><span class="tag" id="cpu-cpus">{{ data.host.cpus }} cores</span></div>
+    <p class="stat-value {{ bar_level(data.host.cpu_percent) }}" id="cpu-value">{% if data.host.cpu_percent is not none %}{{ data.host.cpu_percent }}%{% else %}—{% endif %}</p>
+    <div class="bar"><span id="cpu-bar" class="{{ bar_level(data.host.cpu_percent) }}" style="width: {{ data.host.cpu_percent or 0 }}%"></span></div>
+    <p class="muted">load <span id="cpu-load">{{ data.host.load1 if data.host.load1 is not none else '—' }} / {{ data.host.load5 if data.host.load5 is not none else '—' }} / {{ data.host.load15 if data.host.load15 is not none else '—' }}</span></p>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>Memory</h2><span class="tag" id="mem-total">{{ data.host.memory.total_h if data.host.memory else '—' }}</span></div>
+    <p class="stat-value {{ bar_level(data.host.memory.percent if data.host.memory else 0) }}" id="mem-value">{% if data.host.memory %}{{ data.host.memory.percent }}%{% else %}—{% endif %}</p>
+    <div class="bar"><span id="mem-bar" class="{{ bar_level(data.host.memory.percent if data.host.memory else 0) }}" style="width: {{ data.host.memory.percent if data.host.memory else 0 }}%"></span></div>
+    <p class="muted"><span id="mem-detail">{% if data.host.memory %}{{ data.host.memory.used_h }} used, {{ data.host.memory.free_h }} free{% endif %}</span></p>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>Uptime</h2><span class="tag">host</span></div>
+    <p class="stat-value" id="uptime-value">{{ data.host.uptime or '—' }}</p>
+    <p class="muted"><span id="container-detail">{{ data.containers.running }} of {{ data.containers.total }} containers running</span></p>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>This app</h2><span class="tag">memory</span></div>
+    <p class="stat-value" id="app-value">{{ data.app.used_h or '—' }}</p>
+    <p class="muted"><span id="app-detail">{% if data.app.limit_h %}{{ data.app.percent }}% of {{ data.app.limit_h }} limit{% else %}no limit is known{% endif %}</span></p>
+  </section>
+</div>
+
+<section class="card">
+  <div class="card-head"><h2>Checks</h2><span class="tag" id="check-count">{{ data.checks|length }}</span></div>
+  <div id="checks" class="checks">
+    {% for check in data.checks %}
+    <div class="check">
+      <span class="pill {{ 'running' if check.level == 'ok' else check.level }}">{{ check.level }}</span>
+      <span class="check-name">{{ check.name }}</span>
+      <span class="hint">{{ check.detail }}</span>
+    </div>
+    {% endfor %}
+  </div>
+</section>
+
+<section class="card">
+  <div class="card-head"><h2>Disks</h2><span class="tag" id="disk-count">{{ data.disks|length }}</span></div>
+  <div id="disks">
+    {% for disk in data.disks %}
+    <div class="disk">
+      <div class="row-between">
+        <span class="mount-name">{{ disk.path }}</span>
+        <span class="muted">{{ disk.used_h }} of {{ disk.total_h }} &middot; {{ disk.free_h }} free</span>
+      </div>
+      <div class="bar"><span class="{{ bar_level(disk.percent) }}" style="width: {{ disk.percent }}%"></span></div>
+    </div>
+    {% else %}
+    <p class="muted">No mounted disk was found.</p>
+    {% endfor %}
+  </div>
+</section>
+
+<script>
+(function () {
+  var timer = null;
+
+  function text(id, value) {
+    var node = document.getElementById(id);
+    if (node) node.textContent = value;
+  }
+
+  function bar(id, percent) {
+    var node = document.getElementById(id);
+    if (node) {
+      node.style.width = Math.max(0, Math.min(100, percent || 0)) + "%";
+      node.className = level(percent);
+    }
+  }
+
+  function level(percent) {
+    var value = Number(percent) || 0;
+    if (value >= 90) return "bad";
+    if (value >= 70) return "warn";
+    return "ok";
+  }
+
+  function value(id, percent, textValue) {
+    var node = document.getElementById(id);
+    if (!node) return;
+    node.textContent = textValue;
+    if (percent === null || percent === undefined) node.className = "stat-value";
+    else node.className = "stat-value " + level(percent);
+  }
+
+  function showChecks(checks) {
+    var box = document.getElementById("checks");
+    if (!box) return;
+    box.textContent = "";
+    checks.forEach(function (check) {
+      var row = document.createElement("div");
+      row.className = "check";
+      var pill = document.createElement("span");
+      pill.className = "pill " + (check.level === "ok" ? "running" : check.level);
+      pill.textContent = check.level;
+      var name = document.createElement("span");
+      name.className = "check-name";
+      name.textContent = check.name;
+      var detail = document.createElement("span");
+      detail.className = "hint";
+      detail.textContent = check.detail;
+      row.appendChild(pill);
+      row.appendChild(name);
+      row.appendChild(detail);
+      box.appendChild(row);
+    });
+    text("check-count", checks.length);
+  }
+
+  function showDisks(disks) {
+    var box = document.getElementById("disks");
+    if (!box) return;
+    box.textContent = "";
+    if (!disks.length) {
+      var empty = document.createElement("p");
+      empty.className = "muted";
+      empty.textContent = "No mounted disk was found.";
+      box.appendChild(empty);
+    }
+    disks.forEach(function (disk) {
+      var wrap = document.createElement("div");
+      wrap.className = "disk";
+      var head = document.createElement("div");
+      head.className = "row-between";
+      var name = document.createElement("span");
+      name.className = "mount-name";
+      name.textContent = disk.path;
+      var info = document.createElement("span");
+      info.className = "muted";
+      info.textContent = disk.used_h + " of " + disk.total_h + " \u00b7 " + disk.free_h + " free";
+      head.appendChild(name);
+      head.appendChild(info);
+      var barBox = document.createElement("div");
+      barBox.className = "bar";
+      var fill = document.createElement("span");
+      fill.className = level(disk.percent);
+      fill.style.width = disk.percent + "%";
+      barBox.appendChild(fill);
+      wrap.appendChild(head);
+      wrap.appendChild(barBox);
+      box.appendChild(wrap);
+    });
+    text("disk-count", disks.length);
+  }
+
+  function apply(data) {
+    text("status-time", data.time);
+    value(
+      "cpu-value",
+      data.host.cpu_percent,
+      data.host.cpu_percent === null ? "\u2014" : data.host.cpu_percent + "%"
+    );
+    bar("cpu-bar", data.host.cpu_percent);
+    text("cpu-cpus", data.host.cpus + " cores");
+    text(
+      "cpu-load",
+      (data.host.load1 === null ? "\u2014" : data.host.load1) + " / " +
+      (data.host.load5 === null ? "\u2014" : data.host.load5) + " / " +
+      (data.host.load15 === null ? "\u2014" : data.host.load15)
+    );
+    if (data.host.memory) {
+      value("mem-value", data.host.memory.percent, data.host.memory.percent + "%");
+      text("mem-total", data.host.memory.total_h);
+      bar("mem-bar", data.host.memory.percent);
+      text("mem-detail", data.host.memory.used_h + " used, " + data.host.memory.free_h + " free");
+    }
+    text("uptime-value", data.host.uptime || "\u2014");
+    text("container-detail", data.containers.running + " of " + data.containers.total + " containers running");
+    text("app-value", data.app.used_h || "\u2014");
+    text(
+      "app-detail",
+      data.app.limit_h ? data.app.percent + "% of " + data.app.limit_h + " limit" : "no limit is known"
+    );
+    showChecks(data.checks || []);
+    showDisks(data.disks || []);
+  }
+
+  function poll() {
+    fetch("/status/data", { cache: "no-store" })
+      .then(function (response) {
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        return response.json();
+      })
+      .then(function (data) {
+        var err = document.getElementById("status-error");
+        if (err) err.hidden = true;
+        apply(data);
+      })
+      .catch(function (error) {
+        var err = document.getElementById("status-error");
+        if (err) {
+          err.hidden = false;
+          err.textContent = "The update failed: " + error.message + ". It retries.";
+        }
+      });
+  }
+
+  function start() {
+    if (timer) return;
+    timer = setInterval(poll, 3000);
+  }
+  function stop() {
+    if (timer) clearInterval(timer);
+    timer = null;
+  }
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) stop();
+    else { poll(); start(); }
+  });
+  start();
+})();
+</script>
+{% endblock %}

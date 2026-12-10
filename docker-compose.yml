@@ -27,6 +27,8 @@ services:
       # The most one upload request may carry. A big file goes to a temp
       # file on disk while it is read, so memory does not grow with the size.
       MAX_UPLOAD_MB: "4096"
+      # The memory limit from mem_limit, for the status page.
+      MEM_LIMIT_BYTES: "268435456"
       DOCKER_CONFIG: /tmp/.docker-cli
       # A token lets the workspace page list and clone your own repositories.
       # Put GITHUB_TOKEN or GITLAB_TOKEN in .env to use it.

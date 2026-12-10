@@ -68,6 +68,7 @@ from .auth import (
     safe_next,
 )
 from .networks import PortError, free_port, scan as scan_ports
+from .status import snapshot as status_snapshot
 from .workspace import (
     WorkspaceError,
     add_workspace,
@@ -137,6 +138,22 @@ app = FastAPI(title="Home Server")
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 templates = Jinja2Templates(directory=BASE_DIR / "templates")
 templates.env.globals["static_url"] = static_url
+
+
+def bar_level(percent):
+    """The colour class of a use bar: green, then amber, then red."""
+    try:
+        value = float(percent or 0)
+    except (TypeError, ValueError):
+        return ""
+    if value >= 90:
+        return "bad"
+    if value >= 70:
+        return "warn"
+    return "ok"
+
+
+templates.env.globals["bar_level"] = bar_level
 
 # The most data one upload request may carry. A big file is written to a temp
 # file on disk while it is read, so this cap is about a sane limit, not memory.
@@ -1094,6 +1111,20 @@ def networks_free(
     return RedirectResponse(
         "/networks?" + urlencode({"msg": message[:600]}), status_code=303
     )
+
+
+@app.get("/status", response_class=HTMLResponse)
+def status_page(request: Request):
+    """Live resource use and health checks. This page needs no login."""
+    return templates.TemplateResponse(
+        request, "status.html", {"page": "status", "data": status_snapshot()}
+    )
+
+
+@app.get("/status/data")
+def status_data():
+    """The same numbers as JSON, so the page can update itself."""
+    return JSONResponse(status_snapshot())
 
 
 @app.get("/health")

@@ -18,8 +18,22 @@ from .drives import DriveError, load_config
 COOKIE = "hs_session"
 SESSION_SECONDS = 7 * 24 * 3600
 
-# Pages that stay open: the dashboard, the drive, the login page and its files.
-OPEN_PATHS = {"/", "/drive", "/login", "/logout", "/health", "/favicon.ico"}
+# Pages that stay open: the dashboard, the status, the drive, the chat, the
+# login page and its files.
+OPEN_PATHS = {
+    "/",
+    "/drive",
+    "/login",
+    "/logout",
+    "/health",
+    "/status",
+    "/status/data",
+    "/chat",
+    "/message-board",
+    "/messages",
+    "/board",
+    "/favicon.ico",
+}
 OPEN_PREFIXES = ("/static/", "/drive/")
 
 

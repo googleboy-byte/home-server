@@ -28,7 +28,7 @@
     <span class="muted">{{ selected.usage_h }} used of {{ selected.quota_h }} &middot; {{ selected.free_h }} free</span>
   </div>
   <div class="usage">
-    <div class="bar"><span style="width: {{ selected.percent }}%"></span></div>
+    <div class="bar"><span class="{{ bar_level(selected.percent) }}" style="width: {{ selected.percent }}%"></span></div>
   </div>
 
   <p class="crumbs">

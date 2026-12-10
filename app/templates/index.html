@@ -23,7 +23,7 @@
         <a href="/drive?id={{ drive.id }}">{{ drive.name }}</a>
         <span class="muted">{{ drive.usage_h }} of {{ drive.quota_h }}</span>
       </div>
-      <div class="bar"><span style="width: {{ drive.percent }}%"></span></div>
+      <div class="bar"><span class="{{ bar_level(drive.percent) }}" style="width: {{ drive.percent }}%"></span></div>
     </div>
     {% else %}
     <p class="muted">No drives yet.</p>
@@ -86,7 +86,7 @@
 
   {% if workspace.usage %}
   <div class="usage">
-    <div class="bar"><span style="width: {{ workspace.usage.percent }}%"></span></div>
+    <div class="bar"><span class="{{ bar_level(workspace.usage.percent) }}" style="width: {{ workspace.usage.percent }}%"></span></div>
     <p class="muted">
       {{ workspace.usage.used_h }} used of {{ workspace.usage.total_h }}
       &middot; {{ workspace.usage.free_h }} free ({{ workspace.usage.percent }}%)
@@ -119,7 +119,7 @@
 
   {% if mount.usage %}
   <div class="usage">
-    <div class="bar"><span style="width: {{ mount.usage.percent }}%"></span></div>
+    <div class="bar"><span class="{{ bar_level(mount.usage.percent) }}" style="width: {{ mount.usage.percent }}%"></span></div>
     <p class="muted">{{ mount.usage.percent }}% used</p>
   </div>
   {% endif %}
