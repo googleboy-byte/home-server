@@ -3,6 +3,8 @@
 import hashlib
 import os
 import shutil
+import socket
+import struct
 import tempfile
 from pathlib import Path
 from urllib.parse import urlencode
@@ -51,7 +53,7 @@ from .storage import (
     get_workspace,
     host_to_container,
 )
-from .chat import list_messages, post_message
+from .chat import clear_messages, list_messages, post_message
 from .workspace import (
     WorkspaceError,
     clone,
@@ -66,9 +68,51 @@ from .workspace import (
 
 BASE_DIR = Path(__file__).resolve().parent
 
+
+def _default_gateway():
+    """The IP the host uses when it reaches this container through localhost."""
+    try:
+        with open("/proc/net/route") as route_file:
+            for line in route_file.readlines()[1:]:
+                parts = line.split()
+                if len(parts) >= 3 and parts[1] == "00000000":
+                    return socket.inet_ntoa(struct.pack("<I", int(parts[2], 16)))
+    except (OSError, ValueError):
+        return ""
+    return ""
+
+
+# Only the machine running this server may clear the chat. In Docker, a request
+# from the host's 127.0.0.1 arrives as the container's default gateway.
+_LOCAL_CLIENTS = {"127.0.0.1", _default_gateway()} - {""}
+
+
+def _is_local_client(host):
+    return (host or "") in _LOCAL_CLIENTS
+STATIC_DIR = BASE_DIR / "static"
+
+
+def _static_versions():
+    versions = {}
+    if STATIC_DIR.is_dir():
+        for path in STATIC_DIR.iterdir():
+            if path.is_file():
+                versions[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()[:10]
+    return versions
+
+
+_STATIC_VERSIONS = _static_versions()
+
+
+def static_url(name: str) -> str:
+    version = _STATIC_VERSIONS.get(name)
+    return f"/static/{name}?v={version}" if version else f"/static/{name}"
+
+
 app = FastAPI(title="Home Server")
-app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 templates = Jinja2Templates(directory=BASE_DIR / "templates")
+templates.env.globals["static_url"] = static_url
 
 # The most data one upload request may carry. A big file is written to a temp
 # file on disk while it is read, so this cap is about a sane limit, not memory.
@@ -104,6 +148,8 @@ def index(request: Request):
     request_host = request.url.hostname or ""
     repos = [describe_repo(path, containers, request_host=request_host) for path in find_repos()][:8]
     running = len([item for item in containers if item["state"] == "running"])
+    workspace = get_workspace()
+    mounts = get_mounts()
     return templates.TemplateResponse(
         request,
         "index.html",
@@ -115,6 +161,8 @@ def index(request: Request):
             "running": running,
             "error": config_error,
             "docker_error": docker_error,
+            "workspace": workspace,
+            "mounts": mounts,
         },
     )
 
@@ -265,13 +313,8 @@ def containers_action(id: str = Form(""), what: str = Form("")):
 
 @app.get("/storage", response_class=HTMLResponse)
 def storage(request: Request):
-    workspace = get_workspace()
-    mounts = get_mounts()
-    return templates.TemplateResponse(
-        request,
-        "storage.html",
-        {"page": "storage", "workspace": workspace, "mounts": mounts},
-    )
+    # The storage page is now part of the dashboard.
+    return RedirectResponse("/", status_code=303)
 
 
 def _drive_list():
@@ -648,6 +691,7 @@ def drive_delete(drive_id: str = Form(""), path: str = Form("")):
 @app.get("/messages", response_class=HTMLResponse)
 @app.get("/board", response_class=HTMLResponse)
 def chat_page(request: Request, msg: str = "", err: str = ""):
+    client_host = request.client.host if request.client else ""
     return templates.TemplateResponse(
         request,
         "chat.html",
@@ -656,6 +700,7 @@ def chat_page(request: Request, msg: str = "", err: str = ""):
             "messages": list_messages(),
             "msg": msg,
             "err": err,
+            "can_clear": _is_local_client(client_host),
         },
     )
 
@@ -689,6 +734,19 @@ async def chat_post(request: Request):
             "/chat?" + urlencode({"err": str(exc)[:200]}), status_code=303
         )
     return RedirectResponse("/chat?" + urlencode({"msg": "Message posted."}), status_code=303)
+
+
+@app.post("/chat/clear")
+def chat_clear(request: Request):
+    """Clear the chat. Only the machine itself may do this."""
+    client_host = request.client.host if request.client else ""
+    if not _is_local_client(client_host):
+        return JSONResponse(
+            {"ok": False, "error": "Clearing the chat is only allowed from 127.0.0.1."},
+            status_code=403,
+        )
+    clear_messages()
+    return RedirectResponse("/chat?" + urlencode({"msg": "Chat cleared."}), status_code=303)
 
 
 @app.get("/health")

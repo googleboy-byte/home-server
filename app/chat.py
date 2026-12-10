@@ -54,6 +54,12 @@ def list_messages():
     return _load()
 
 
+def clear_messages():
+    """Remove every saved chat message."""
+    _save([])
+    return True
+
+
 def post_message(name="", text=""):
     name = (name or "").strip()[:MAX_NAME]
     text = (text or "").strip()

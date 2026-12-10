@@ -24,6 +24,12 @@
 
 <section class="card">
   <h2>Messages ({{ messages|length }})</h2>
+  {% if can_clear %}
+  <form method="post" action="/chat/clear" class="inline"
+        onsubmit="return confirm('Clear all chat messages?')">
+    <button class="danger" type="submit">Clear chat</button>
+  </form>
+  {% endif %}
   {% if messages %}
   <div class="chat-list">
     {% for item in messages %}

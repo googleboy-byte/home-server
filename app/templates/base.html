@@ -4,23 +4,61 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Home Server{% endblock %}</title>
-  <link rel="stylesheet" href="/static/style.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("theme");
+        if (saved === "dark" || saved === "light") {
+          document.documentElement.setAttribute("data-theme", saved);
+        }
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="{{ static_url('style.css') }}">
 </head>
 <body>
   <header class="topbar">
     <span class="brand">Home Server</span>
     <nav>
       <a href="/" {% if page == "dashboard" %}class="active"{% endif %}>Dashboard</a>
-      <a href="/storage" {% if page == "storage" %}class="active"{% endif %}>Storage</a>
       <a href="/drive" {% if page == "drive" %}class="active"{% endif %}>Drive</a>
       <a href="/create-drive" {% if page == "create-drive" %}class="active"{% endif %}>Create drive</a>
       <a href="/workspace" {% if page == "workspace" %}class="active"{% endif %}>Workspace</a>
       <a href="/containers" {% if page == "containers" %}class="active"{% endif %}>Containers</a>
       <a href="/chat" {% if page == "chat" %}class="active"{% endif %}>Chat</a>
     </nav>
+    <button type="button" id="theme-toggle" class="theme-toggle" aria-label="Toggle color theme"></button>
   </header>
   <main>
     {% block content %}{% endblock %}
   </main>
+  <script>
+    (function () {
+      var btn = document.getElementById("theme-toggle");
+      if (!btn) return;
+      var root = document.documentElement;
+      var media = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)");
+      function currentTheme() {
+        var attr = root.getAttribute("data-theme");
+        if (attr === "dark" || attr === "light") return attr;
+        return media && media.matches ? "dark" : "light";
+      }
+      function sync() {
+        var dark = currentTheme() === "dark";
+        btn.textContent = dark ? "Light mode" : "Dark mode";
+        btn.setAttribute("aria-pressed", String(dark));
+      }
+      btn.addEventListener("click", function () {
+        var next = currentTheme() === "dark" ? "light" : "dark";
+        root.setAttribute("data-theme", next);
+        try { localStorage.setItem("theme", next); } catch (e) {}
+        sync();
+      });
+      if (media && media.addEventListener) {
+        media.addEventListener("change", sync);
+      }
+      sync();
+    })();
+  </script>
 </body>
 </html>
