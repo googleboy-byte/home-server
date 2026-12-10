@@ -28,6 +28,7 @@ PRIMARY_LOCATIONS = {"/", str(Path(HOST_WORKSPACE))}
 
 INDEX_NAME = ".dedup.json"
 INDEX_LOCK = threading.Lock()
+CONFIG_LOCK = threading.Lock()
 
 
 class DriveError(Exception):
@@ -39,15 +40,32 @@ def slugify(text):
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:40]
 
 
-def load_drives():
-    """Read the drive list from config.yaml."""
+def load_config():
+    """Read the full YAML config dictionary from config.yaml."""
     try:
         raw = yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8")) or {}
     except FileNotFoundError:
-        return []
+        return {}
     except yaml.YAMLError as exc:
         raise DriveError(f"config.yaml is not valid YAML: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise DriveError("config.yaml must contain a YAML mapping.")
+    return raw
 
+
+def save_config(data):
+    """Write config.yaml in place.
+
+    The file is a bind mounted single file, so it is written in place.
+    A rename would replace the mount point and lose the host copy.
+    """
+    with open(CONFIG_PATH, "w", encoding="utf-8") as handle:
+        yaml.safe_dump(data, handle, sort_keys=False, default_flow_style=False)
+
+
+def load_drives():
+    """Read the drive list from config.yaml."""
+    raw = load_config()
     drives = raw.get("drives") or []
     if not isinstance(drives, list):
         raise DriveError("config.yaml has no list of drives.")
@@ -59,14 +77,11 @@ def load_drives():
 
 
 def save_drives(drives):
-    """Write the drive list to config.yaml.
-
-    The file is a bind mounted single file, so it is written in place.
-    A rename would replace the mount point and lose the host copy.
-    """
-    data = {"drives": drives}
-    with open(CONFIG_PATH, "w", encoding="utf-8") as handle:
-        yaml.safe_dump(data, handle, sort_keys=False, default_flow_style=False)
+    """Write the drive list to config.yaml while keeping other sections intact."""
+    with CONFIG_LOCK:
+        data = load_config()
+        data["drives"] = drives
+        save_config(data)
 
 
 def get_drive(drive_id):

@@ -44,7 +44,8 @@
         {% else %}<span class="tag ok">clean</span>{% endif %}
       </div>
       <span class="hint">
-        {{ repo.branch }}{% if repo.running %} &middot; {{ repo.running }} container{{ '' if repo.running == 1 else 's'
+        {% if workspaces|length > 1 %}{{ repo.workspace_name }} &middot; {% endif %}{{ repo.branch }}{% if repo.running
+        %} &middot; {{ repo.running }} container{{ '' if repo.running == 1 else 's'
         }} up{% endif %}
         {% for p in repo.port_bindings %}
         &middot; {% if p.url %}<a href="{{ p.url }}" target="_blank" rel="noopener">:{{ p.host_port }}</a>{% else %}:{{

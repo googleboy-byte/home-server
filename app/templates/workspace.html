@@ -3,12 +3,108 @@
 {% block content %}
 <div class="page-head">
   <h1>Workspace</h1>
-  <p class="muted">Git projects in <span class="path">{{ workspace }}</span>. Pull updates, or start a Docker project.</p>
+  <p class="muted">Manage workspace folders, clone repositories, move projects between workspaces, or start Docker Compose stacks.</p>
 </div>
 
 {% if err %}<div class="notice bad">{{ err }}</div>{% endif %}
 {% if msg %}<div class="notice good">{{ msg }}</div>{% endif %}
 {% if docker_error %}<div class="notice bad">Docker: {{ docker_error }}</div>{% endif %}
+{% if workspace_issues %}
+<div class="notice bad">
+  Some entries in <span class="path">{{ config_path }}</span> failed workspace verification and are hidden:
+  {% for issue in workspace_issues %}
+  <div><span class="path">{{ issue.path or issue.id }}</span> — {{ issue.reason }}</div>
+  {% endfor %}
+</div>
+{% endif %}
+
+<section class="card">
+  <div class="card-head">
+    <h2>Workspace folders</h2>
+    <span class="tag">{{ workspaces|length }} verified</span>
+  </div>
+  <p class="muted">Folders are stored in <span class="path">{{ config_path }}</span> and verified to exist and be writable before appearing here.</p>
+
+  {% for ws in workspaces %}
+  <div class="summary-item">
+    <div class="row-between">
+      <div>
+        <strong>{{ ws.name }}</strong>
+        {% if ws.default %}<span class="tag">default</span>{% endif %}
+        <span class="tag">{{ ws.repo_count }} project{{ '' if ws.repo_count == 1 else 's' }}</span>
+      </div>
+      {% if not ws.default %}
+      <form method="post" action="/workspace/remove" class="inline"
+            onsubmit="return confirm('Unassign this workspace folder from config.yaml? Files on disk will not be deleted.')">
+        <input type="hidden" name="workspace_id" value="{{ ws.id }}">
+        <button class="danger" type="submit">Remove</button>
+      </form>
+      {% endif %}
+    </div>
+    <p class="path">{{ ws.host_path }}</p>
+  </div>
+  {% else %}
+  <p class="muted">No verified workspace folders are available.</p>
+  {% endfor %}
+
+  <details class="help">
+    <summary>Assign another workspace folder</summary>
+    {% if not locations %}
+    <p class="muted">No mounted drive was found. Connect and mount a separate disk to assign another workspace folder.</p>
+    {% else %}
+    <form class="form" method="post" action="/workspace/add">
+      <label>Mounted drive
+        <select name="location" id="ws-location">
+          {% for item in locations %}
+          <option value="{{ item.value }}">{{ item.label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+
+      <label>Folder on the drive
+        <select name="folder" id="ws-folder">
+          <option value="">{{ 'Select a folder' if folders else 'No available folders on this drive yet' }}</option>
+          {% for name in folders %}
+          <option value="{{ name }}">{{ name }}</option>
+          {% endfor %}
+        </select>
+        <span class="hint">Only verified, writable folders on the selected mounted drive are listed.</span>
+      </label>
+
+      <label>Or make a new folder
+        <input name="new_folder" maxlength="200" placeholder="projects">
+        <span class="hint">If you type a name here, the app creates the folder on the mounted drive.</span>
+      </label>
+
+      <label>Workspace name (optional)
+        <input name="name" maxlength="60" placeholder="From the folder name">
+      </label>
+
+      <button type="submit">Assign workspace</button>
+    </form>
+    {% endif %}
+  </details>
+</section>
+
+{% if move_jobs %}
+<section class="card">
+  <div class="card-head">
+    <h2>Project moves</h2>
+    <span class="tag">{{ move_jobs|length }}</span>
+  </div>
+  {% for job in move_jobs %}
+  <div class="summary-item">
+    <div class="row-between">
+      <strong>{{ job.name }}</strong>
+      <span class="tag {{ 'bad' if job.status == 'failed' else ('ok' if job.status == 'done' else '') }}">{{ job.status }}</span>
+    </div>
+    <span class="hint">{{ job.src_workspace_name }} &rarr; {{ job.dst_workspace_name }}</span>
+    {% if job.error %}<div class="notice bad">{{ job.error }}</div>{% endif %}
+    {% if job.message %}<div class="notice good">{{ job.message }}</div>{% endif %}
+  </div>
+  {% endfor %}
+</section>
+{% endif %}
 
 {% if not git_version %}
 <section class="card">
@@ -32,6 +128,15 @@
     <label>Repository link
       <input name="url" placeholder="https://github.com/user/project.git" required>
     </label>
+    {% if workspaces|length > 1 %}
+    <label>Workspace
+      <select name="workspace_id">
+        {% for ws in workspaces %}
+        <option value="{{ ws.id }}" {% if ws.default %}selected{% endif %}>{{ ws.name }} ({{ ws.host_path }})</option>
+        {% endfor %}
+      </select>
+    </label>
+    {% endif %}
     <label>Folder name (optional)
       <input name="name" placeholder="From the link">
     </label>
@@ -49,6 +154,15 @@
         {% endfor %}
       </select>
     </label>
+    {% if workspaces|length > 1 %}
+    <label>Workspace
+      <select name="workspace_id">
+        {% for ws in workspaces %}
+        <option value="{{ ws.id }}" {% if ws.default %}selected{% endif %}>{{ ws.name }} ({{ ws.host_path }})</option>
+        {% endfor %}
+      </select>
+    </label>
+    {% endif %}
     <label>Folder name (optional)
       <input name="name" placeholder="From the link">
     </label>
@@ -83,6 +197,7 @@
 <section class="card">
   <div class="card-head">
     <h2>{{ repo.name }}</h2>
+    {% if workspaces|length > 1 %}<span class="tag">{{ repo.workspace_name }}</span>{% endif %}
     {% if repo.branch %}<span class="tag">{{ repo.branch }}</span>{% endif %}
     {% if repo.dirty %}
     <span class="tag bad">{{ repo.dirty }} change{{ '' if repo.dirty == 1 else 's' }}</span>
@@ -90,6 +205,7 @@
     <span class="tag ok">clean</span>
     {% endif %}
     {% if repo.running %}<span class="tag ok">{{ repo.running }} container{{ '' if repo.running == 1 else 's' }} up</span>{% endif %}
+    {% if repo.moving %}<span class="tag bad">moving ({{ repo.move_status }})</span>{% endif %}
   </div>
   <p class="path">{{ repo.host_path }}</p>
   {% if repo.port_bindings %}
@@ -113,13 +229,19 @@
   </p>
   {% if repo.remote %}<p class="path">{{ repo.remote }}</p>{% endif %}
 
+  {% if repo.moving %}
+  <p class="muted">This project is being moved ({{ repo.move_status }}). Other actions are disabled until it finishes.</p>
+  {% if repo.move_error %}<div class="notice bad">{{ repo.move_error }}</div>{% endif %}
+  {% else %}
   <div class="btn-row">
     {% if repo.remote %}
     <form method="post" action="/workspace/fetch" class="inline">
+      <input type="hidden" name="workspace_id" value="{{ repo.workspace_id }}">
       <input type="hidden" name="rel" value="{{ repo.rel }}">
       <button class="restart" type="submit">Fetch from git</button>
     </form>
     <form method="post" action="/workspace/pull" class="inline">
+      <input type="hidden" name="workspace_id" value="{{ repo.workspace_id }}">
       <input type="hidden" name="rel" value="{{ repo.rel }}">
       <button class="primary" type="submit">Pull from git</button>
     </form>
@@ -128,13 +250,31 @@
     {% if repo.compose_file %}
     <form method="post" action="/workspace/up" class="inline"
           onsubmit="this.querySelector('button').disabled = true; this.querySelector('button').textContent = 'Starting…';">
+      <input type="hidden" name="workspace_id" value="{{ repo.workspace_id }}">
       <input type="hidden" name="rel" value="{{ repo.rel }}">
       <button class="restart" type="submit">Start with Docker Compose</button>
     </form>
     {% elif repo.has_dockerfile %}
     <span class="muted">It has a Dockerfile. Add a <span class="path">compose.yaml</span> to start it here.</span>
     {% endif %}
+
+    {% if workspaces|length > 1 %}
+    <form method="post" action="/workspace/move" class="inline move-form"
+          onsubmit="return confirm('Copy {{ repo.name }} in its entirety to the selected workspace, then delete the original folder from {{ repo.workspace_name }}?')">
+      <input type="hidden" name="src_workspace" value="{{ repo.workspace_id }}">
+      <input type="hidden" name="rel" value="{{ repo.rel }}">
+      <select name="dst_workspace" aria-label="Destination workspace">
+        {% for ws in workspaces %}
+          {% if ws.id != repo.workspace_id %}
+          <option value="{{ ws.id }}">Move to {{ ws.name }}</option>
+          {% endif %}
+        {% endfor %}
+      </select>
+      <button class="restart" type="submit">Move</button>
+    </form>
+    {% endif %}
   </div>
+  {% endif %}
 
   {% if not repo.remote and not repo.compose_file %}
   <p class="hint">No git remote and no compose file.</p>
@@ -144,7 +284,37 @@
 </section>
 {% else %}
 <section class="card">
-  <p class="muted">No git repositories in the workspace yet. Clone one above, or put a project in <span class="path">{{ workspace }}</span>, then reload this page.</p>
+  <p class="muted">No git repositories in the verified workspaces yet. Clone one above, or put a project in <span class="path">{{ workspace }}</span>, then reload this page.</p>
 </section>
 {% endfor %}
+
+<script>
+  const wsDiskSelect = document.getElementById('ws-location');
+  const wsFolderSelect = document.getElementById('ws-folder');
+  if (wsDiskSelect && wsFolderSelect) {
+    const loadWorkspaceFolders = async () => {
+      try {
+        const response = await fetch('/workspace/folders?location=' + encodeURIComponent(wsDiskSelect.value));
+        const data = await response.json();
+        const keep = wsFolderSelect.value;
+        wsFolderSelect.innerHTML = '';
+        const first = document.createElement('option');
+        first.value = '';
+        first.textContent = data.folders && data.folders.length ? 'Select a folder' : 'No available folders on this drive yet';
+        wsFolderSelect.appendChild(first);
+        for (const name of (data.folders || [])) {
+          const option = document.createElement('option');
+          option.value = name;
+          option.textContent = name;
+          option.selected = name === keep;
+          wsFolderSelect.appendChild(option);
+        }
+      } catch (error) {
+        /* The new folder field still works without this list. */
+      }
+    };
+    wsDiskSelect.addEventListener('change', loadWorkspaceFolders);
+    loadWorkspaceFolders();
+  }
+</script>
 {% endblock %}

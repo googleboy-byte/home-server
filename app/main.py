@@ -56,14 +56,23 @@ from .storage import (
 from .chat import clear_messages, list_messages, post_message
 from .workspace import (
     WorkspaceError,
+    add_workspace,
     clone,
     describe_repo,
     fetch,
-    find_repos,
+    find_all_repos,
     git_version,
+    inspect_workspaces,
+    list_workspaces,
+    is_project_moving,
+    move_project,
+    move_jobs,
+    start_move_project,
     own_repos,
     pull,
+    remove_workspace,
     run_project,
+    workspace_folders,
 )
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -146,7 +155,15 @@ def index(request: Request):
     except DockerError as exc:
         containers, docker_error = [], str(exc)
     request_host = request.url.hostname or ""
-    repos = [describe_repo(path, containers, request_host=request_host) for path in find_repos()][:8]
+    try:
+        workspaces = list_workspaces()
+    except WorkspaceError as exc:
+        workspaces = []
+        config_error = config_error or str(exc)
+    repos = [
+        describe_repo(path, containers, request_host=request_host, workspace=ws)
+        for ws, path in find_all_repos(workspaces)
+    ][:8]
     running = len([item for item in containers if item["state"] == "running"])
     workspace = get_workspace()
     mounts = get_mounts()
@@ -156,6 +173,7 @@ def index(request: Request):
         {
             "page": "dashboard",
             "drives": drives,
+            "workspaces": workspaces,
             "repos": repos,
             "containers": containers,
             "running": running,
@@ -175,14 +193,43 @@ def workspace_page(request: Request, msg: str = "", err: str = ""):
     except DockerError as exc:
         containers, docker_error = [], str(exc)
     request_host = request.url.hostname or ""
-    repos = [describe_repo(path, containers, request_host=request_host) for path in find_repos()]
+    try:
+        workspaces, workspace_issues = inspect_workspaces()
+    except WorkspaceError as exc:
+        workspaces, workspace_issues = [], []
+        err = err or str(exc)
+    pairs = find_all_repos(workspaces)
+    counts = {}
+    for ws, _path in pairs:
+        counts[ws["id"]] = counts.get(ws["id"], 0) + 1
+    for ws in workspaces:
+        ws["repo_count"] = counts.get(ws["id"], 0)
+    repos = [
+        describe_repo(path, containers, request_host=request_host, workspace=ws)
+        for ws, path in pairs
+    ]
+    places = locations()
+    chosen_location = places[0]["value"] if places else ""
+    try:
+        folders = workspace_folders(chosen_location) if chosen_location else []
+    except WorkspaceError:
+        folders = []
+    recent_moves = sorted(
+        move_jobs().values(), key=lambda job: job.get("started_at") or 0, reverse=True
+    )
     return templates.TemplateResponse(
         request,
         "workspace.html",
         {
             "page": "workspace",
             "repos": repos,
+            "move_jobs": recent_moves,
+            "workspaces": workspaces,
+            "workspace_issues": workspace_issues,
             "workspace": str(HOST_WORKSPACE),
+            "locations": places,
+            "folders": folders,
+            "config_path": str(CONFIG_PATH),
             "docker_error": docker_error,
             "msg": msg,
             "err": err,
@@ -192,10 +239,52 @@ def workspace_page(request: Request, msg: str = "", err: str = ""):
     )
 
 
-@app.post("/workspace/clone")
-def workspace_clone(url: str = Form(""), name: str = Form("")):
+@app.get("/workspace/folders")
+def workspace_folder_list(location: str = ""):
+    """Suitable folders on a mounted drive for the workspace folder picker."""
     try:
-        folder = clone(url, name)
+        return {"folders": workspace_folders(location)}
+    except WorkspaceError as exc:
+        return JSONResponse({"folders": [], "error": str(exc)}, status_code=400)
+
+
+@app.post("/workspace/add")
+def workspace_add(
+    location: str = Form(""),
+    folder: str = Form(""),
+    new_folder: str = Form(""),
+    name: str = Form(""),
+):
+    try:
+        entry = add_workspace(location, folder=folder, new_folder=new_folder, name=name)
+    except WorkspaceError as exc:
+        return RedirectResponse(
+            "/workspace?" + urlencode({"err": str(exc)[:800]}), status_code=303
+        )
+    return RedirectResponse(
+        "/workspace?" + urlencode({"msg": f"Assigned workspace '{entry['name']}' ({entry['path']})."}),
+        status_code=303,
+    )
+
+
+@app.post("/workspace/remove")
+def workspace_remove(workspace_id: str = Form("")):
+    try:
+        removed = remove_workspace(workspace_id)
+    except WorkspaceError as exc:
+        return RedirectResponse(
+            "/workspace?" + urlencode({"err": str(exc)[:800]}), status_code=303
+        )
+    return RedirectResponse(
+        "/workspace?" + urlencode({"msg": f"Removed workspace '{removed.get('name') or workspace_id}' from config.yaml (files kept on disk)."}),
+        status_code=303,
+    )
+
+
+@app.post("/workspace/clone")
+def workspace_clone(url: str = Form(""), name: str = Form(""), workspace_id: str = Form("")):
+    try:
+        folder = clone(url, name, workspace_id=workspace_id)
     except WorkspaceError as exc:
         return RedirectResponse(
             "/workspace?" + urlencode({"err": str(exc)[:800]}), status_code=303
@@ -206,10 +295,12 @@ def workspace_clone(url: str = Form(""), name: str = Form("")):
 
 
 @app.post("/workspace/fetch")
-def workspace_fetch(rel: str = Form("")):
+def workspace_fetch(rel: str = Form(""), workspace_id: str = Form("")):
     name = rel.strip().strip("/").rsplit("/", 1)[-1] or "The project"
+    if is_project_moving(workspace_id, rel):
+        return RedirectResponse("/workspace?" + urlencode({"err": f"'{name}' is being moved. Try again after it finishes."}), status_code=303)
     try:
-        ok, text = fetch(rel)
+        ok, text = fetch(rel, workspace_id=workspace_id)
     except WorkspaceError as exc:
         return RedirectResponse("/workspace?" + urlencode({"err": str(exc)}), status_code=303)
     if not ok:
@@ -221,10 +312,12 @@ def workspace_fetch(rel: str = Form("")):
 
 
 @app.post("/workspace/pull")
-def workspace_pull(rel: str = Form("")):
+def workspace_pull(rel: str = Form(""), workspace_id: str = Form("")):
     name = rel.strip().strip("/").rsplit("/", 1)[-1] or "The project"
+    if is_project_moving(workspace_id, rel):
+        return RedirectResponse("/workspace?" + urlencode({"err": f"'{name}' is being moved. Try again after it finishes."}), status_code=303)
     try:
-        ok, text = pull(rel)
+        ok, text = pull(rel, workspace_id=workspace_id)
     except WorkspaceError as exc:
         return RedirectResponse("/workspace?" + urlencode({"err": str(exc)}), status_code=303)
     if not ok:
@@ -234,11 +327,36 @@ def workspace_pull(rel: str = Form("")):
     return RedirectResponse("/workspace?" + urlencode({"msg": message[:600]}), status_code=303)
 
 
-@app.post("/workspace/up")
-def workspace_up(rel: str = Form("")):
-    name = rel.strip().strip("/").rsplit("/", 1)[-1] or "The project"
+@app.post("/workspace/move")
+def workspace_move(
+    rel: str = Form(""),
+    src_workspace: str = Form(""),
+    dst_workspace: str = Form(""),
+):
     try:
-        ok, text = run_project(rel)
+        project_name, src_ws, dst_ws = start_move_project(rel, src_workspace, dst_workspace)
+    except WorkspaceError as exc:
+        return RedirectResponse(
+            "/workspace?" + urlencode({"err": str(exc)[:800]}), status_code=303
+        )
+    return RedirectResponse(
+        "/workspace?"
+        + urlencode(
+            {
+                "msg": f"Moving '{project_name}' from {src_ws['name']} to {dst_ws['name']}. Reload to see progress."
+            }
+        ),
+        status_code=303,
+    )
+
+
+@app.post("/workspace/up")
+def workspace_up(rel: str = Form(""), workspace_id: str = Form("")):
+    name = rel.strip().strip("/").rsplit("/", 1)[-1] or "The project"
+    if is_project_moving(workspace_id, rel):
+        return RedirectResponse("/workspace?" + urlencode({"err": f"'{name}' is being moved. Try again after it finishes."}), status_code=303)
+    try:
+        ok, text = run_project(rel, workspace_id=workspace_id)
     except WorkspaceError as exc:
         return RedirectResponse("/workspace?" + urlencode({"err": str(exc)}), status_code=303)
     if not ok:

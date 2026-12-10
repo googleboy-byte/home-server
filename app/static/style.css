@@ -391,3 +391,14 @@ pre.logs {
   background: var(--panel-subtle);
 }
 .port-item .path { margin: 0; font-size: 12px; }
+
+.move-form { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+.move-form select {
+  font: inherit;
+  font-size: 12px;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--input-bg);
+  color: var(--text);
+}
