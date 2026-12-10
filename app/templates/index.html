@@ -76,7 +76,6 @@
     {% endfor %}
   </section>
 </div>
-<br><br>
 
 <section class="card">
   <div class="card-head">
@@ -97,7 +96,10 @@
   <p class="muted">Space information is not available.</p>
   {% endif %}
 
-  {{ listing(workspace) }}
+  <details class="files-toggle">
+    <summary>Show files ({{ workspace.entry_count }})</summary>
+    {{ listing(workspace) }}
+  </details>
 </section>
 
 <h2 class="section-title">Mounted storage ({{ mounts|length }})</h2>

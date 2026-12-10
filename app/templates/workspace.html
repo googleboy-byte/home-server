@@ -224,10 +224,10 @@
     {% endfor %}
   </div>
   {% endif %}
-  <p class="muted">
+  <p class="muted" style="margin:2px 0;">
     {% if repo.commit %}{{ repo.commit }} &middot; {{ repo.commit_date }} &middot; {{ repo.subject }}{% else %}No commit yet.{% endif %}
+    {% if repo.remote %} &middot; <span class="path" style="margin:0;">{{ repo.remote }}</span>{% endif %}
   </p>
-  {% if repo.remote %}<p class="path">{{ repo.remote }}</p>{% endif %}
 
   {% if repo.moving %}
   <p class="muted">This project is being moved ({{ repo.move_status }}). Other actions are disabled until it finishes.</p>
@@ -253,6 +253,12 @@
       <input type="hidden" name="workspace_id" value="{{ repo.workspace_id }}">
       <input type="hidden" name="rel" value="{{ repo.rel }}">
       <button class="restart" type="submit">Start with Docker Compose</button>
+    </form>
+    <form method="post" action="/workspace/rebuild" class="inline"
+          onsubmit="if (!confirm('Remove all Docker containers, networks, images and volumes of this project, then build and start it again from scratch? Data in its named volumes is lost.')) return false; this.querySelector('button').disabled = true; this.querySelector('button').textContent = 'Rebuilding…';">
+      <input type="hidden" name="workspace_id" value="{{ repo.workspace_id }}">
+      <input type="hidden" name="rel" value="{{ repo.rel }}">
+      <button class="danger" type="submit">Rebuild Docker</button>
     </form>
     {% elif repo.has_dockerfile %}
     <span class="muted">It has a Dockerfile. Add a <span class="path">compose.yaml</span> to start it here.</span>

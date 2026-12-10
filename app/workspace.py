@@ -19,7 +19,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from .docker_tools import compose_up, list_containers, parse_ports, with_port_urls
+from .docker_tools import compose_rebuild, compose_up, list_containers, parse_ports, with_port_urls
 from .drives import (
     CONFIG_LOCK,
     CONFIG_PATH,
@@ -1098,8 +1098,8 @@ def start_move_project(rel, src_workspace_id, dst_workspace_id):
     return key[1] or src_dir.name, src_ws, dst_ws
 
 
-def run_project(rel, workspace_id=""):
-    """Start a project with docker compose. Returns (ok, text)."""
+def _compose_target(rel, workspace_id=""):
+    """The host folder and compose file name of a project."""
     ws = get_workspace_entry(workspace_id)
     path = _safe_path(rel, workspace_id=ws["id"])
     compose_file = ""
@@ -1110,11 +1110,25 @@ def run_project(rel, workspace_id=""):
     if not compose_file:
         raise WorkspaceError("This project has no compose file.")
 
-    # Run in the host path when the container can see it, so relative paths in
-    # the compose file point at the same folders on the host.
+    # Use the host path when the container can see it, so relative paths in the
+    # compose file point at the same folders on the host.
     folder = _host_path(path.relative_to(ws["container_path"]).as_posix(), workspace=ws)
     if not folder.is_dir():
         folder = path
+    return folder, compose_file
+
+
+def run_project(rel, workspace_id=""):
+    """Start a project with docker compose. Returns (ok, text)."""
+    folder, compose_file = _compose_target(rel, workspace_id)
     ok, text = compose_up(str(folder), compose_file)
+    lines = [line for line in text.splitlines() if line.strip()]
+    return ok, "\n".join(lines[-10:])[:600]
+
+
+def rebuild_project(rel, workspace_id=""):
+    """Remove a project's Docker data, then build and start it again."""
+    folder, compose_file = _compose_target(rel, workspace_id)
+    ok, text = compose_rebuild(str(folder), compose_file)
     lines = [line for line in text.splitlines() if line.strip()]
     return ok, "\n".join(lines[-10:])[:600]

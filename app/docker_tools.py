@@ -290,3 +290,27 @@ def compose_up(cwd, filename):
         check=False,
     )
     return code == 0, text[-1500:]
+
+
+def compose_rebuild(cwd, filename):
+    """Remove every trace of a compose project, then build and start it again.
+
+    The steps are: down with its volumes, images and orphan containers, a
+    build with no cache, and up. Returns (ok, text).
+    """
+    steps = (
+        (
+            ["compose", "-f", filename, "down", "--volumes", "--rmi", "all", "--remove-orphans"],
+            180,
+        ),
+        (["compose", "-f", filename, "build", "--no-cache"], 1800),
+        (["compose", "-f", filename, "up", "-d"], 900),
+    )
+    output = []
+    for args, seconds in steps:
+        code, text = _run(args, timeout=seconds, cwd=cwd, check=False)
+        if text:
+            output.append(text)
+        if code != 0:
+            return False, "\n".join(output)[-1500:]
+    return True, "\n".join(output)[-1500:]

@@ -70,6 +70,7 @@ from .workspace import (
     start_move_project,
     own_repos,
     pull,
+    rebuild_project,
     remove_workspace,
     run_project,
     workspace_folders,
@@ -363,6 +364,22 @@ def workspace_up(rel: str = Form(""), workspace_id: str = Form("")):
         message = f"Docker Compose failed for {name}: {text or 'no output'}"
         return RedirectResponse("/workspace?" + urlencode({"err": message[:900]}), status_code=303)
     message = f"{name} is started. {text}" if text else f"{name} is started."
+    return RedirectResponse("/workspace?" + urlencode({"msg": message[:900]}), status_code=303)
+
+
+@app.post("/workspace/rebuild")
+def workspace_rebuild(rel: str = Form(""), workspace_id: str = Form("")):
+    name = rel.strip().strip("/").rsplit("/", 1)[-1] or "The project"
+    if is_project_moving(workspace_id, rel):
+        return RedirectResponse("/workspace?" + urlencode({"err": f"'{name}' is being moved. Try again after it finishes."}), status_code=303)
+    try:
+        ok, text = rebuild_project(rel, workspace_id=workspace_id)
+    except WorkspaceError as exc:
+        return RedirectResponse("/workspace?" + urlencode({"err": str(exc)}), status_code=303)
+    if not ok:
+        message = f"Docker rebuild failed for {name}: {text or 'no output'}"
+        return RedirectResponse("/workspace?" + urlencode({"err": message[:900]}), status_code=303)
+    message = f"{name} is rebuilt from scratch. {text}" if text else f"{name} is rebuilt from scratch."
     return RedirectResponse("/workspace?" + urlencode({"msg": message[:900]}), status_code=303)
 
 
