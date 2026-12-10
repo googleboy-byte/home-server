@@ -35,7 +35,34 @@ from .drives import (
     remove_drive,
     unique_path,
 )
-from .storage import format_bytes, get_mounts, get_workspace, host_to_container
+from .docker_tools import (
+    DockerError,
+    container_stats,
+    do_action,
+    find_container,
+    list_containers,
+    read_logs,
+    with_port_urls,
+)
+from .storage import (
+    HOST_WORKSPACE,
+    format_bytes,
+    get_mounts,
+    get_workspace,
+    host_to_container,
+)
+from .chat import list_messages, post_message
+from .workspace import (
+    WorkspaceError,
+    clone,
+    describe_repo,
+    fetch,
+    find_repos,
+    git_version,
+    own_repos,
+    pull,
+    run_project,
+)
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -68,7 +95,172 @@ async def cap_upload_size(request: Request, call_next):
 
 @app.get("/", response_class=HTMLResponse)
 def index(request: Request):
-    return templates.TemplateResponse(request, "index.html", {"page": "dashboard"})
+    drives, config_error = _drive_list()
+    try:
+        containers = list_containers()
+        docker_error = ""
+    except DockerError as exc:
+        containers, docker_error = [], str(exc)
+    request_host = request.url.hostname or ""
+    repos = [describe_repo(path, containers, request_host=request_host) for path in find_repos()][:8]
+    running = len([item for item in containers if item["state"] == "running"])
+    return templates.TemplateResponse(
+        request,
+        "index.html",
+        {
+            "page": "dashboard",
+            "drives": drives,
+            "repos": repos,
+            "containers": containers,
+            "running": running,
+            "error": config_error,
+            "docker_error": docker_error,
+        },
+    )
+
+
+@app.get("/workspace", response_class=HTMLResponse)
+def workspace_page(request: Request, msg: str = "", err: str = ""):
+    try:
+        containers = list_containers()
+        docker_error = ""
+    except DockerError as exc:
+        containers, docker_error = [], str(exc)
+    request_host = request.url.hostname or ""
+    repos = [describe_repo(path, containers, request_host=request_host) for path in find_repos()]
+    return templates.TemplateResponse(
+        request,
+        "workspace.html",
+        {
+            "page": "workspace",
+            "repos": repos,
+            "workspace": str(HOST_WORKSPACE),
+            "docker_error": docker_error,
+            "msg": msg,
+            "err": err,
+            "git_version": git_version(),
+            "account": own_repos(),
+        },
+    )
+
+
+@app.post("/workspace/clone")
+def workspace_clone(url: str = Form(""), name: str = Form("")):
+    try:
+        folder = clone(url, name)
+    except WorkspaceError as exc:
+        return RedirectResponse(
+            "/workspace?" + urlencode({"err": str(exc)[:800]}), status_code=303
+        )
+    return RedirectResponse(
+        "/workspace?" + urlencode({"msg": f"Cloned {folder}."}), status_code=303
+    )
+
+
+@app.post("/workspace/fetch")
+def workspace_fetch(rel: str = Form("")):
+    name = rel.strip().strip("/").rsplit("/", 1)[-1] or "The project"
+    try:
+        ok, text = fetch(rel)
+    except WorkspaceError as exc:
+        return RedirectResponse("/workspace?" + urlencode({"err": str(exc)}), status_code=303)
+    if not ok:
+        message = f"Fetch failed for {name}: {text or 'git refused the command.'}"
+        return RedirectResponse("/workspace?" + urlencode({"err": message}), status_code=303)
+    return RedirectResponse(
+        "/workspace?" + urlencode({"msg": f"Fetched {name}. {text}"[:600]}), status_code=303
+    )
+
+
+@app.post("/workspace/pull")
+def workspace_pull(rel: str = Form("")):
+    name = rel.strip().strip("/").rsplit("/", 1)[-1] or "The project"
+    try:
+        ok, text = pull(rel)
+    except WorkspaceError as exc:
+        return RedirectResponse("/workspace?" + urlencode({"err": str(exc)}), status_code=303)
+    if not ok:
+        message = f"Pull failed for {name}: {text or 'git refused the command.'}"
+        return RedirectResponse("/workspace?" + urlencode({"err": message}), status_code=303)
+    message = f"Pulled {name}. {text}" if text else f"Pulled {name}. Already up to date."
+    return RedirectResponse("/workspace?" + urlencode({"msg": message[:600]}), status_code=303)
+
+
+@app.post("/workspace/up")
+def workspace_up(rel: str = Form("")):
+    name = rel.strip().strip("/").rsplit("/", 1)[-1] or "The project"
+    try:
+        ok, text = run_project(rel)
+    except WorkspaceError as exc:
+        return RedirectResponse("/workspace?" + urlencode({"err": str(exc)}), status_code=303)
+    if not ok:
+        message = f"Docker Compose failed for {name}: {text or 'no output'}"
+        return RedirectResponse("/workspace?" + urlencode({"err": message[:900]}), status_code=303)
+    message = f"{name} is started. {text}" if text else f"{name} is started."
+    return RedirectResponse("/workspace?" + urlencode({"msg": message[:900]}), status_code=303)
+
+
+@app.get("/containers", response_class=HTMLResponse)
+def containers_page(request: Request, msg: str = "", err: str = ""):
+    try:
+        items = list_containers()
+        docker_error = ""
+    except DockerError as exc:
+        items, docker_error = [], str(exc)
+    stats = {}
+    if items:
+        try:
+            stats = container_stats()
+        except DockerError as exc:
+            docker_error = docker_error or str(exc)
+    request_host = request.url.hostname or ""
+    for item in items:
+        item["stats"] = stats.get(item["name"], {})
+        item["port_bindings"] = with_port_urls(
+            item.get("port_bindings") or [], request_host=request_host
+        )
+    running = len([item for item in items if item["state"] == "running"])
+    return templates.TemplateResponse(
+        request,
+        "containers.html",
+        {
+            "page": "containers",
+            "containers": items,
+            "running": running,
+            "docker_error": docker_error,
+            "msg": msg,
+            "err": err,
+        },
+    )
+
+
+@app.get("/containers/logs", response_class=HTMLResponse)
+def container_logs_page(request: Request, id: str = ""):
+    item = None
+    text = ""
+    err = ""
+    try:
+        item = find_container(id)
+        if item is None:
+            err = "Container not found."
+        else:
+            text = read_logs(item["id"]) or "(no log lines yet)"
+    except DockerError as exc:
+        err = str(exc)
+    return templates.TemplateResponse(
+        request,
+        "container_logs.html",
+        {"page": "containers", "container": item, "logs": text, "err": err},
+    )
+
+
+@app.post("/containers/action")
+def containers_action(id: str = Form(""), what: str = Form("")):
+    try:
+        done = do_action(id, what)
+    except DockerError as exc:
+        return RedirectResponse("/containers?" + urlencode({"err": str(exc)}), status_code=303)
+    return RedirectResponse("/containers?" + urlencode({"msg": f"{done} done."}), status_code=303)
 
 
 @app.get("/storage", response_class=HTMLResponse)
@@ -449,6 +641,54 @@ def drive_delete(drive_id: str = Form(""), path: str = Form("")):
 
     parent = path.strip().strip("/").rsplit("/", 1)[0] if "/" in path.strip().strip("/") else ""
     return RedirectResponse(_drive_url(drive_id, parent, msg="Deleted."), status_code=303)
+
+
+@app.get("/chat", response_class=HTMLResponse)
+@app.get("/message-board", response_class=HTMLResponse)
+@app.get("/messages", response_class=HTMLResponse)
+@app.get("/board", response_class=HTMLResponse)
+def chat_page(request: Request, msg: str = "", err: str = ""):
+    return templates.TemplateResponse(
+        request,
+        "chat.html",
+        {
+            "page": "chat",
+            "messages": list_messages(),
+            "msg": msg,
+            "err": err,
+        },
+    )
+
+
+@app.post("/chat")
+@app.post("/message-board")
+@app.post("/messages")
+@app.post("/board")
+async def chat_post(request: Request):
+    form = await request.form()
+    name = (
+        form.get("name")
+        or form.get("author")
+        or form.get("user")
+        or form.get("username")
+        or ""
+    )
+    text = (
+        form.get("message")
+        or form.get("text")
+        or form.get("body")
+        or form.get("msg")
+        or ""
+    )
+    try:
+        post_message(str(name), str(text))
+    except ValueError as exc:
+        return RedirectResponse("/chat?" + urlencode({"err": str(exc)}), status_code=303)
+    except Exception as exc:  # noqa: BLE001
+        return RedirectResponse(
+            "/chat?" + urlencode({"err": str(exc)[:200]}), status_code=303
+        )
+    return RedirectResponse("/chat?" + urlencode({"msg": "Message posted."}), status_code=303)
 
 
 @app.get("/health")

@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Chat · Home Server{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Message board</h1>
+  <p class="muted">A simple chat for everyone on this server.</p>
+</div>
+
+{% if err %}<div class="notice bad">{{ err }}</div>{% endif %}
+{% if msg %}<div class="notice good">{{ msg }}</div>{% endif %}
+
+<section class="card">
+  <h2>Post a message</h2>
+  <form class="form" method="post" action="/chat">
+    <label>Name (optional)
+      <input name="name" placeholder="Your name">
+    </label>
+    <label>Message
+      <textarea name="message" rows="3" required></textarea>
+    </label>
+    <button type="submit">Send</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>Messages ({{ messages|length }})</h2>
+  {% if messages %}
+  <div class="chat-list">
+    {% for item in messages %}
+    <div class="chat-item">
+      <div class="chat-meta">
+        <strong>{{ item.name }}</strong>
+        <span class="muted">{{ item.created_at }}</span>
+      </div>
+      <div class="chat-text">{{ item.text }}</div>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="muted">No messages yet. Be the first to write one.</p>
+  {% endif %}
+</section>
+{% endblock %}

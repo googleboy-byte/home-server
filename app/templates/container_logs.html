@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Logs · Home Server{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>{{ container.name if container else 'Container logs' }}</h1>
+  {% if container %}
+  <p class="muted">{{ container.image }} &middot; {{ container.status }}{% if container.project %} &middot; {{ container.project }}{% endif %}</p>
+  {% endif %}
+</div>
+
+{% if err %}<div class="notice bad">{{ err }}</div>{% endif %}
+
+<div class="btn-row">
+  <a class="restart" href="/containers">Back to containers</a>
+  {% if container %}
+  <a class="restart" href="/containers/logs?id={{ container.short }}">Refresh</a>
+  {% if not container.self %}
+  <form method="post" action="/containers/action" class="inline">
+    <input type="hidden" name="id" value="{{ container.id }}">
+    <input type="hidden" name="what" value="restart">
+    <button class="restart" type="submit">Restart</button>
+  </form>
+  <form method="post" action="/containers/action" class="inline" onsubmit="return confirm('Stop this container?')">
+    <input type="hidden" name="id" value="{{ container.id }}">
+    <input type="hidden" name="what" value="stop">
+    <button class="danger" type="submit">Stop</button>
+  </form>
+  {% endif %}
+  {% endif %}
+</div>
+
+{% if container %}
+<pre class="logs">{{ logs }}</pre>
+<p class="hint">The last 200 lines, with times. Reload the page to read them again.</p>
+{% endif %}
+{% endblock %}

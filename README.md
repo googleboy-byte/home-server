@@ -15,9 +15,11 @@ Then open:
 - http://127.0.0.1:8000/storage — workspace and mounted disks
 - http://127.0.0.1:8000/create-drive — make a shared drive folder
 - http://127.0.0.1:8000/drive — browse a drive, upload, download and delete
+- http://127.0.0.1:8000/workspace — git projects, pull and start them
+- http://127.0.0.1:8000/containers — containers, logs, CPU and memory
 
-The script installs `make`, Docker, the Docker Compose plugin and `curl` when
-they are absent. It uses apt-get, dnf, yum, zypper, pacman or apk, and falls
+The script installs `make`, `git`, Docker, the Docker Compose plugin and `curl`
+when they are absent. It uses apt-get, dnf, yum, zypper, pacman or apk, and falls
 back to the official `get.docker.com` script. The first run asks for your sudo
 password. If it adds you to the `docker` group, log out and in again to run
 Docker without sudo.
@@ -33,6 +35,8 @@ Docker without sudo.
 | `app/main.py` | Routes: `/`, `/storage`, `/create-drive`, `/drive`, `/health`. |
 | `app/storage.py` | Reads the host mount table and lists storage. |
 | `app/drives.py` | Drive settings, `config.yaml`, folder usage and quota checks. |
+| `app/workspace.py` | Finds git projects, clones, fetches, pulls and runs `docker compose up`. |
+| `app/docker_tools.py` | Lists containers, logs, stats, restart and stop. |
 | `config.yaml` | The drives. Made by `make prepare`, written by the app. |
 | `app/templates/` | HTML pages. |
 | `app/static/style.css` | Styles. |
@@ -85,6 +89,76 @@ the root disk. The files are gone after this; there is no undo.
 `config.yaml` is a bind mounted single file. Use `make up` (or
 `./run-server`), because `make prepare` makes the file before Docker starts.
 Docker makes a folder instead if the file is absent.
+
+## Workspace page
+
+`/workspace` looks for git repositories in the workspace, up to four folders
+deep. Hidden folders, `node_modules`, virtual environments and build folders
+are skipped. It does not look inside a repository. Each project shows its
+branch, its last commit, its remote, and whether it has local changes.
+
+### Clone a repository
+
+The page has a Clone form. Paste an https link to an open repository, or an
+ssh link such as `git@github.com:user/project.git`, and press Clone. The
+folder name comes from the link, and you can type your own name. The folder
+must not exist yet.
+
+- **Public repositories over https** need nothing more. The app has git and
+  the certificate store in its image.
+- **Private repositories and your own account** need a token. Put
+  `GITHUB_TOKEN=...` (scope `repo`) or `GITLAB_TOKEN=...` (scopes `api` and
+  `read_repository`) in `.env`, then run `./run-server` or `make restart`.
+  With a token set, the page lists your repositories from the git service and
+  you can pick one from a list, private ones included. The token is sent to
+github.com or gitlab.com only, and the saved `origin` link has no token in it.
+- **ssh links** need a key in `~/.ssh` of the server user. The folder is
+  mounted read only into the app. Make a key with
+  `ssh-keygen -t ed25519` and add the public key to your git account. The app
+  accepts a host key the first time it sees it. Public repositories need no
+  token and no key.
+
+If git is missing, the page shows the install steps. `./run-server` installs
+git when it is not on the server.
+
+### Buttons on a project
+
+- **Fetch from git** runs `git fetch --all --prune` and says how many new
+  commits the remote has. It does not change your files.
+- **Pull from git** runs `git pull --ff-only`. If the branch has no upstream
+  yet, it pulls the branch of the same name from `origin`. A pull that cannot
+  fast forward stops with the message from git; local changes are not thrown
+  away.
+- **Start with Docker Compose** runs `docker compose up -d --build`. It shows
+  when the project has a `compose.yaml`, `compose.yml`, `docker-compose.yml`
+  or `docker-compose.yaml`. A project with only a `Dockerfile` shows a note:
+  add a compose file to start it from this page.
+
+The compose command runs in the workspace path of the host, because the
+workspace is mounted a second time at that same path. Relative paths in the
+compose file then point at the same folders on the host and in the container.
+
+## Containers page
+
+`/containers` lists every container on the host, running or not, with its
+state, image, ports and compose project. It shows CPU and memory from
+`docker stats`. **Logs** opens the last 200 lines with times. **Restart** and
+**Stop** control the container; Stop sends SIGTERM, then SIGKILL after ten
+seconds.
+
+The app runs as your user, with the group of the Docker socket added, so the
+socket is reachable. The Docker command line program and the compose plugin
+are installed in the image; the daemon stays on the host. The dashboard's own
+container shows "this app" and has no restart or stop button, because the page
+stops answering while it restarts. Use `make restart` for that.
+
+Docker access is wide: anything that reaches these pages can stop any
+container. Use the app only on a network that you trust.
+
+## Dashboard
+
+`/` shows three summary cards: the drives with their use, the git projects
+with their state, and how many containers run.
 
 ## Drive page
 
@@ -160,6 +234,7 @@ make down      # stop and remove the container
 
 ## Reach it from other machines
 
-The port is published on `127.0.0.1` only. To open it to your local network,
-change the port line in `docker-compose.yml` to `"8000:8000"` and run
-`make up`. Only do this on a network you trust.
+The port is published on `0.0.0.0` by default, so other machines on your
+network can reach it at `http://<server-ip>:8000`. To limit it to this
+machine only, change the port line in `docker-compose.yml` to
+`"127.0.0.1:8000:8000"` and run `make up`.

@@ -71,7 +71,15 @@ if ! have make; then
 fi
 have make || die "make is still missing after the install step."
 
-# 3. docker
+# 3. git. The app clones and pulls in the container, but the server gets git
+# too, so you can also work in the workspace from a terminal.
+if ! have git; then
+  log "git is not installed. Installing it now."
+  pm_install git
+fi
+have git || die "git is still missing after the install step."
+
+# 4. docker
 if ! have docker; then
   log "Docker is not installed."
   installed=""
@@ -104,7 +112,7 @@ if ! have docker; then
 fi
 have docker || die "Docker is still missing after the install step."
 
-# 4. Start the docker service.
+# 5. Start the docker service.
 if have systemctl; then
   as_root systemctl enable --now docker >/dev/null 2>&1 || warn "Could not enable docker with systemctl. Trying to start it directly."
 fi
@@ -115,7 +123,7 @@ if ! as_root docker info >/dev/null 2>&1; then
 fi
 as_root docker info >/dev/null 2>&1 || die "The Docker daemon is not running. Start it, then run this script again."
 
-# 5. Docker Compose. It is a docker subcommand in new versions.
+# 6. Docker Compose. It is a docker subcommand in new versions.
 if ! as_root docker compose version >/dev/null 2>&1 && ! have docker-compose; then
   log "Docker Compose is missing."
   case "$PM" in
@@ -129,7 +137,7 @@ fi
 as_root docker compose version >/dev/null 2>&1 || have docker-compose \
   || die "Docker Compose is not available. Install the docker compose plugin, then run this script again."
 
-# 6. Pick the docker command that works for this user.
+# 7. Pick the docker command that works for this user.
 if docker info >/dev/null 2>&1; then
   DOCKER="docker"
 elif as_root docker info >/dev/null 2>&1; then

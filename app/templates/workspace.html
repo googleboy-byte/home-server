@@ -1,0 +1,150 @@
+{% extends "base.html" %}
+{% block title %}Workspace · Home Server{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Workspace</h1>
+  <p class="muted">Git projects in <span class="path">{{ workspace }}</span>. Pull updates, or start a Docker project.</p>
+</div>
+
+{% if err %}<div class="notice bad">{{ err }}</div>{% endif %}
+{% if msg %}<div class="notice good">{{ msg }}</div>{% endif %}
+{% if docker_error %}<div class="notice bad">Docker: {{ docker_error }}</div>{% endif %}
+
+{% if not git_version %}
+<section class="card">
+  <h2>git is not installed</h2>
+  <p class="muted">The app cannot clone or pull without git.</p>
+  <ol class="steps">
+    <li>Install git on the server: <span class="path">sudo apt-get install git</span> (or <span class="path">sudo dnf install git</span>).</li>
+    <li>Run <span class="path">./run-server</span> again. It installs git when it is missing, then rebuilds the app.</li>
+    <li>Reload this page.</li>
+  </ol>
+</section>
+{% else %}
+<section class="card">
+  <div class="card-head">
+    <h2>Clone a repository</h2>
+    <span class="tag">{{ git_version }}</span>
+  </div>
+  <p class="muted">Paste the link of any open repository. An https link works for public repositories. An ssh link needs a key on this server.</p>
+
+  <form class="form" method="post" action="/workspace/clone">
+    <label>Repository link
+      <input name="url" placeholder="https://github.com/user/project.git" required>
+    </label>
+    <label>Folder name (optional)
+      <input name="name" placeholder="From the link">
+    </label>
+    <button type="submit">Clone</button>
+  </form>
+
+  {% if account.error %}<div class="notice bad">{{ account.error }}</div>{% endif %}
+
+  {% if account.repos %}
+  <form class="form" method="post" action="/workspace/clone">
+    <label>Your repositories ({{ account.provider }}{% if account.login %} · {{ account.login }}{% endif %})
+      <select name="url">
+        {% for item in account.repos %}
+        <option value="{{ item.url }}">{{ item.name }}{% if item.private %} (private){% endif %}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Folder name (optional)
+      <input name="name" placeholder="From the link">
+    </label>
+    <button type="submit">Clone selected</button>
+  </form>
+  {% elif account.provider %}
+  <p class="muted">No repositories were found for this {{ account.provider }} account.</p>
+  {% else %}
+  <details class="help">
+    <summary>Clone one of your own repositories (private ones too)</summary>
+    <p class="muted">Your own repositories need a token from your git account. The token stays in <span class="path">.env</span> on this server and is not shown on this page.</p>
+    <h3>GitHub</h3>
+    <ol class="steps">
+      <li>Open <a href="https://github.com/settings/tokens" target="_blank" rel="noopener">github.com/settings/tokens</a> and make a token with the <span class="path">repo</span> scope.</li>
+      <li>Add this line to <span class="path">.env</span> in the project folder: <span class="path">GITHUB_TOKEN=your_token</span></li>
+      <li>Run <span class="path">./run-server</span> again, or <span class="path">make restart</span>, then reload this page.</li>
+    </ol>
+    <h3>GitLab</h3>
+    <ol class="steps">
+      <li>Open <a href="https://gitlab.com/-/user_settings/personal_access_tokens" target="_blank" rel="noopener">gitlab.com personal access tokens</a> and make a token with the <span class="path">api</span> and <span class="path">read_repository</span> scopes.</li>
+      <li>Add this line to <span class="path">.env</span>: <span class="path">GITLAB_TOKEN=your_token</span></li>
+      <li>Run <span class="path">./run-server</span> again, or <span class="path">make restart</span>, then reload this page.</li>
+    </ol>
+    <h3>ssh links</h3>
+    <p class="muted">An ssh link uses the key in <span class="path">~/.ssh</span> of the server user. Make a key with <span class="path">ssh-keygen -t ed25519</span>, then add the public key to your git account. Public repositories need no token and no key.</p>
+  </details>
+  {% endif %}
+</section>
+{% endif %}
+
+{% for repo in repos %}
+<section class="card">
+  <div class="card-head">
+    <h2>{{ repo.name }}</h2>
+    {% if repo.branch %}<span class="tag">{{ repo.branch }}</span>{% endif %}
+    {% if repo.dirty %}
+    <span class="tag bad">{{ repo.dirty }} change{{ '' if repo.dirty == 1 else 's' }}</span>
+    {% else %}
+    <span class="tag ok">clean</span>
+    {% endif %}
+    {% if repo.running %}<span class="tag ok">{{ repo.running }} container{{ '' if repo.running == 1 else 's' }} up</span>{% endif %}
+  </div>
+  <p class="path">{{ repo.host_path }}</p>
+  {% if repo.port_bindings %}
+  <div class="port-list">
+    <span class="muted">Ports:</span>
+    {% for p in repo.port_bindings %}
+    <span class="port-item">
+      {% if p.service %}<span class="muted">{{ p.service }}:</span>{% endif %}
+      {% if p.url %}
+      <a href="{{ p.url }}" target="_blank" rel="noopener">{{ p.url }}</a>
+      {% else %}
+      <span class="path">{{ p.bind_ip or '*' }}:{{ p.host_port }}</span>
+      {% endif %}
+      <span class="hint">(&rarr; {{ p.container_port }}/{{ p.proto }}{% if p.local_only %}, local only{% endif %})</span>
+    </span>
+    {% endfor %}
+  </div>
+  {% endif %}
+  <p class="muted">
+    {% if repo.commit %}{{ repo.commit }} &middot; {{ repo.commit_date }} &middot; {{ repo.subject }}{% else %}No commit yet.{% endif %}
+  </p>
+  {% if repo.remote %}<p class="path">{{ repo.remote }}</p>{% endif %}
+
+  <div class="btn-row">
+    {% if repo.remote %}
+    <form method="post" action="/workspace/fetch" class="inline">
+      <input type="hidden" name="rel" value="{{ repo.rel }}">
+      <button class="restart" type="submit">Fetch from git</button>
+    </form>
+    <form method="post" action="/workspace/pull" class="inline">
+      <input type="hidden" name="rel" value="{{ repo.rel }}">
+      <button class="primary" type="submit">Pull from git</button>
+    </form>
+    {% endif %}
+
+    {% if repo.compose_file %}
+    <form method="post" action="/workspace/up" class="inline"
+          onsubmit="this.querySelector('button').disabled = true; this.querySelector('button').textContent = 'Starting…';">
+      <input type="hidden" name="rel" value="{{ repo.rel }}">
+      <button class="restart" type="submit">Start with Docker Compose</button>
+    </form>
+    {% elif repo.has_dockerfile %}
+    <span class="muted">It has a Dockerfile. Add a <span class="path">compose.yaml</span> to start it here.</span>
+    {% endif %}
+  </div>
+
+  {% if not repo.remote and not repo.compose_file %}
+  <p class="hint">No git remote and no compose file.</p>
+  {% elif repo.compose_file %}
+  <p class="hint">Compose file: {{ repo.compose_file }}. The build can take a minute.</p>
+  {% endif %}
+</section>
+{% else %}
+<section class="card">
+  <p class="muted">No git repositories in the workspace yet. Clone one above, or put a project in <span class="path">{{ workspace }}</span>, then reload this page.</p>
+</section>
+{% endfor %}
+{% endblock %}

@@ -4,6 +4,8 @@ SHELL := /bin/bash
 # Docker may need sudo on the first run. ./run-server passes the right value.
 DOCKER ?= docker
 WORKSPACE ?= $(HOME)/srv/workspace
+# The group that owns the docker socket, so the container may use it.
+DOCKER_GID ?= $(shell stat -c %g /var/run/docker.sock 2>/dev/null || getent group docker | cut -d: -f3)
 
 COMPOSE := $(shell if $(DOCKER) compose version >/dev/null 2>&1; then echo '$(DOCKER) compose'; elif command -v docker-compose >/dev/null 2>&1; then echo '$(DOCKER) docker-compose'; else echo MISSING; fi)
 
@@ -50,5 +52,8 @@ prepare:
 	@if [ "$$(id -u)" = 0 ]; then \
 		echo "Run make as your own user, not as root. The container needs your UID." >&2; exit 1; \
 	fi
-	@printf 'WORKSPACE=%s\nUID=%s\nGID=%s\n' '$(WORKSPACE)' '$(shell id -u)' '$(shell id -g)' > .env
+	@mkdir -p '$(HOME)/.ssh'
+	@printf 'WORKSPACE=%s\nUID=%s\nGID=%s\nDOCKER_GID=%s\nSSH_DIR=%s/.ssh\n' '$(WORKSPACE)' '$(shell id -u)' '$(shell id -g)' '$(DOCKER_GID)' '$(HOME)' > .env.new
+	@[ ! -f .env ] || grep -E '^(GITHUB_TOKEN|GITLAB_TOKEN)=' .env >> .env.new || true
+	@mv .env.new .env
 	@[ -f config.yaml ] || printf '# Drives made on the /create-drive page.\ndrives: []\n' > config.yaml

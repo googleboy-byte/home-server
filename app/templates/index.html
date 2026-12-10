@@ -3,10 +3,73 @@
 {% block content %}
 <div class="page-head">
   <h1>Dashboard</h1>
-  <p class="muted">This dashboard is empty for now.</p>
+  <p class="muted">Drives, workspace projects and containers on this server.</p>
 </div>
 
-<section class="card empty">
-  <p>No widgets yet. The <a href="/storage">Storage</a> page shows the disks on this server.</p>
-</section>
+{% if error %}<div class="notice bad">{{ error }}</div>{% endif %}
+{% if docker_error %}<div class="notice bad">Docker: {{ docker_error }}</div>{% endif %}
+
+<div class="summary">
+  <section class="card">
+    <div class="card-head">
+      <h2>Drives</h2>
+      <span class="tag">{{ drives|length }}</span>
+      <a href="/create-drive">Manage</a>
+    </div>
+    {% for drive in drives %}
+    <div class="summary-item">
+      <div class="row-between">
+        <a href="/drive?id={{ drive.id }}">{{ drive.name }}</a>
+        <span class="muted">{{ drive.usage_h }} of {{ drive.quota_h }}</span>
+      </div>
+      <div class="bar"><span style="width: {{ drive.percent }}%"></span></div>
+    </div>
+    {% else %}
+    <p class="muted">No drives yet.</p>
+    {% endfor %}
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>Workspace</h2>
+      <span class="tag">{{ repos|length }} project{{ '' if repos|length == 1 else 's' }}</span>
+      <a href="/workspace">Open</a>
+    </div>
+    {% for repo in repos %}
+    <div class="summary-item">
+      <div class="row-between">
+        <a href="/workspace">{{ repo.name }}</a>
+        {% if repo.dirty %}<span class="tag bad">{{ repo.dirty }} change{{ '' if repo.dirty == 1 else 's' }}</span>
+        {% else %}<span class="tag ok">clean</span>{% endif %}
+      </div>
+      <span class="hint">
+        {{ repo.branch }}{% if repo.running %} &middot; {{ repo.running }} container{{ '' if repo.running == 1 else 's' }} up{% endif %}
+        {% for p in repo.port_bindings %}
+          &middot; {% if p.url %}<a href="{{ p.url }}" target="_blank" rel="noopener">:{{ p.host_port }}</a>{% else %}:{{ p.host_port }}{% endif %}
+        {% endfor %}
+      </span>
+    </div>
+    {% else %}
+    <p class="muted">No git projects yet.</p>
+    {% endfor %}
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>Containers</h2>
+      <span class="tag">{{ running }} up of {{ containers|length }}</span>
+      <a href="/containers">Open</a>
+    </div>
+    {% for item in containers[:8] %}
+    <div class="summary-item">
+      <div class="row-between">
+        <a href="/containers/logs?id={{ item.short }}">{{ item.name }}</a>
+        <span class="pill {{ item.state }}">{{ item.state }}</span>
+      </div>
+    </div>
+    {% else %}
+    <p class="muted">No containers.</p>
+    {% endfor %}
+  </section>
+</div>
 {% endblock %}

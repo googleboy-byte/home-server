@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% block title %}Containers · Home Server{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Containers</h1>
+  <p class="muted">{{ running }} of {{ containers|length }} running. Logs, CPU and memory, and the buttons to restart or stop a container.</p>
+</div>
+
+{% if err %}<div class="notice bad">{{ err }}</div>{% endif %}
+{% if msg %}<div class="notice good">{{ msg }}</div>{% endif %}
+{% if docker_error %}
+<div class="notice bad">
+  Docker: {{ docker_error }}
+  <br><span class="hint">The app talks to Docker through <span class="path">/var/run/docker.sock</span>.</span>
+</div>
+{% endif %}
+
+{% if not containers %}
+<section class="card"><p class="muted">No containers found.</p></section>
+{% else %}
+<section class="card">
+  <div class="table-wrap">
+    <table class="listing wide">
+      <thead>
+        <tr><th>Name</th><th>State</th><th>Image</th><th>CPU</th><th>Memory</th><th>Ports</th><th></th></tr>
+      </thead>
+      <tbody>
+        {% for item in containers %}
+        <tr>
+          <td>
+            <a href="/containers/logs?id={{ item.short }}">{{ item.name }}</a>
+            {% if item.self %}<span class="tag">this app</span>{% endif %}
+            {% if item.project %}<div class="hint">{{ item.project }}{% if item.service %} / {{ item.service }}{% endif %}</div>{% endif %}
+          </td>
+          <td>
+            <span class="pill {{ item.state }}">{{ item.state }}</span>
+            <div class="hint">{{ item.status }}</div>
+          </td>
+          <td>{{ item.image }}</td>
+          <td>{{ item.stats.cpu or '—' }}</td>
+          <td>
+            {{ item.stats.mem or '—' }}
+            {% if item.stats.mem_percent %}<div class="hint">{{ item.stats.mem_percent }}</div>{% endif %}
+          </td>
+          <td class="ports">
+            {% if item.port_bindings %}
+              {% for p in item.port_bindings %}
+              <div>
+                {% if p.url %}
+                <a href="{{ p.url }}" target="_blank" rel="noopener">{{ p.url|replace('http://', '') }}</a>
+                {% else %}
+                {{ p.bind_ip or '0.0.0.0' }}:{{ p.host_port }}
+                {% endif %}
+                &rarr; {{ p.container_port }}/{{ p.proto }}{% if p.local_only %} (local){% endif %}
+              </div>
+              {% endfor %}
+            {% else %}
+              {{ item.ports or '—' }}
+            {% endif %}
+          </td>
+          <td class="right">
+            <div class="btn-row end">
+              <a class="restart" href="/containers/logs?id={{ item.short }}">Logs</a>
+              {% if not item.self %}
+              <form method="post" action="/containers/action" class="inline">
+                <input type="hidden" name="id" value="{{ item.id }}">
+                <input type="hidden" name="what" value="restart">
+                <button class="restart" type="submit">Restart</button>
+              </form>
+              <form method="post" action="/containers/action" class="inline"
+                    onsubmit="return confirm('Stop this container?')">
+                <input type="hidden" name="id" value="{{ item.id }}">
+                <input type="hidden" name="what" value="stop">
+                <button class="danger" type="submit">Stop</button>
+              </form>
+              {% endif %}
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+<p class="hint">A stop sends SIGTERM, then SIGKILL after 10 seconds. You can restart the dashboard container from the terminal with <span class="path">make restart</span>.</p>
+{% endif %}
+{% endblock %}
